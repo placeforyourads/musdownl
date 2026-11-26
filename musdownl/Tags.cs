@@ -2,8 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Newtonsoft.Json;
 using YoutubeDLSharp.Metadata;
+
+// Псевдоним: SoundCloud-трек не должен путаться с другими типами Track.
+using SoundCloudTrack = SoundCloudExplode.Tracks.Track;
 
 // Псевдонимы: TagLib.File конфликтует с System.IO.File
 using TagLibFile = TagLib.File;
@@ -151,6 +158,177 @@ namespace musdownl
                 if (comment.Length > MaxCommentLength)
                     comment = comment.Substring(0, MaxCommentLength);
                 data.Comment = comment;
+            }
+
+            return data;
+        }
+
+        /// <summary>
+        /// Достаёт теги из метаданных SoundCloud (SoundCloudExplode).
+        /// Прямых аналогов полей yt-dlp здесь меньше: автор — пользователь трека,
+        /// альбом — название плейлиста/альбома, если трек взят из него.
+        /// </summary>
+        public static AudioTagData FromSoundCloudMetadata(SoundCloudTrack track, string fallbackTitle = null)
+        {
+            var data = new AudioTagData();
+            if (track == null)
+            {
+                data.Title = fallbackTitle;
+                return data;
+            }
+
+            data.Title = FirstNonEmpty(track.Title, fallbackTitle);
+
+            // В SoundCloud «артист» — это владелец трека; publisher_metadata.artist
+            // заполнен только у релизов лейблов, поэтому он в приоритете.
+            string publisherArtist = track.PublisherMetadata != null
+                ? track.PublisherMetadata.Artist
+                : null;
+
+            string userName = track.User != null
+                ? FirstNonEmpty(track.User.Username, track.User.FullName)
+                : null;
+
+            data.Artist = FirstNonEmpty(publisherArtist, userName);
+            data.AlbumArtist = FirstNonEmpty(publisherArtist, userName);
+            data.Album = FirstNonEmpty(track.PlaylistName);
+            data.Grouping = userName;
+            data.Copyright = track.License;
+
+            // tag_list — жанры/теги через пробел в кавычках или через запятую.
+            var genres = new List<string>();
+            AddGenres(genres, track.Genre);
+            AddGenres(genres, track.TagList);
+            if (genres.Count > 0)
+                data.Genres = genres;
+
+            uint year = ParseYear(ReleaseDateText(track.ReleaseDate));
+            if (year == 0 && track.CreatedAt.Year > 1)
+                year = (uint)track.CreatedAt.Year;
+            if (year != 0)
+                data.Year = year;
+
+            if (!string.IsNullOrWhiteSpace(track.Description))
+            {
+                string comment = track.Description.Trim();
+                if (comment.Length > MaxCommentLength)
+                    comment = comment.Substring(0, MaxCommentLength);
+                data.Comment = comment;
+            }
+
+            return data;
+        }
+
+        /// <summary>Разбирает строку тегов SoundCloud (жанр или tag_list) в список.</summary>
+        private static void AddGenres(List<string> target, string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return;
+
+            string[] parts = value.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
+
+            // tag_list приходит строкой вида "\"tag one\" tagtwo": кавычки и пробелы — разделители.
+            foreach (string part in parts)
+            {
+                string[] words = part.Split(new[] { '"' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (string word in words)
+                {
+                    string genre = word.Trim();
+                    if (genre.Length == 0 || genre.Length > 60)
+                        continue;
+                    if (!target.Contains(genre, StringComparer.OrdinalIgnoreCase))
+                        target.Add(genre);
+                }
+            }
+        }
+
+        /// <summary>
+        /// release_date в SoundCloud приходит как object (строка или JsonElement) —
+        /// аккуратно приводим к строке, не полагаясь на конкретный тип.
+        /// </summary>
+        private static string ReleaseDateText(object releaseDate)
+        {
+            if (releaseDate == null)
+                return null;
+
+            string text = releaseDate as string;
+            if (!string.IsNullOrWhiteSpace(text))
+                return text;
+
+            var element = releaseDate as System.Text.Json.JsonElement?;
+            if (element.HasValue && element.Value.ValueKind == System.Text.Json.JsonValueKind.String)
+                return element.Value.GetString();
+
+            return releaseDate.ToString();
+        }
+
+        /// <summary>Дата релиза трека, если её удалось разобрать. null — даты нет.</summary>
+        private static DateTime? ReleaseDate(SoundCloudTrack track)
+        {
+            string text = ReleaseDateText(track.ReleaseDate);
+            if (string.IsNullOrWhiteSpace(text))
+                return null;
+
+            DateTime parsed;
+            if (DateTime.TryParse(text, System.Globalization.CultureInfo.InvariantCulture,
+                                  System.Globalization.DateTimeStyles.None, out parsed))
+                return parsed;
+
+            uint year = ParseYear(text);
+            if (year > 1)
+                return new DateTime((int)year, 1, 1);
+
+            return null;
+        }
+
+        /// <summary>
+        /// Приводит трек SoundCloud к <see cref="VideoData"/> — общий формат результата,
+        /// который уже умеет <see cref="DownloadedVideo"/> (заголовок, метаданные, теги).
+        /// Заполняются только те поля, для которых есть прямой аналог.
+        /// </summary>
+        public static VideoData ToVideoData(SoundCloudTrack track)
+        {
+            if (track == null)
+                return null;
+
+            var data = new VideoData
+            {
+                ResultType = MetadataType.Video,
+                Extractor = "soundcloud",
+                ID = track.Id.ToString(),
+                Title = track.Title != null ? track.Title.Trim() : null,
+                Description = track.Description,
+                Uploader = track.User != null ? track.User.Username : null,
+                Channel = track.User != null ? FirstNonEmpty(track.User.FullName, track.User.Username) : null,
+                UploaderUrl = track.User != null && track.User.PermalinkUrl != null
+                    ? track.User.PermalinkUrl.ToString()
+                    : null,
+                WebpageUrl = track.PermalinkUrl != null ? track.PermalinkUrl.ToString() : null,
+                Thumbnail = track.ArtworkUrl != null ? track.ArtworkUrl.ToString() : null,
+                Genre = track.Genre,
+                License = track.License,
+                Album = track.PlaylistName,
+                Artist = track.PublisherMetadata != null ? track.PublisherMetadata.Artist : null,
+                UploadDate = ReleaseDate(track) ?? (track.CreatedAt.Year > 1 ? track.CreatedAt.LocalDateTime : (DateTime?)null),
+                Duration = track.Duration
+            };
+
+            if (!string.IsNullOrWhiteSpace(track.TagList))
+            {
+                data.Tags = track.TagList
+                    .Split(new[] { ' ', ',', ';', '"' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Where(t => t.Length > 0 && t.Length <= 60)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+            }
+
+            string thumbnail = track.ArtworkUrl != null ? track.ArtworkUrl.ToString() : null;
+            if (!string.IsNullOrWhiteSpace(thumbnail))
+            {
+                data.Thumbnails = new[]
+                {
+                    new ThumbnailData { Url = thumbnail }
+                };
             }
 
             return data;
@@ -401,6 +579,63 @@ namespace musdownl
 
             try { File.Delete(target); } catch { }
             return coverPath;
+        }
+
+        // --------------------------------------------------------------- обложка
+
+        /// <summary>
+        /// Скачивает картинку по ссылке во временную папку, чтобы вшить её в теги.
+        /// Возвращает null, если ссылки нет или файл не похож на картинку.
+        /// </summary>
+        public static async Task<string> DownloadCoverAsync(
+            string imageUrl,
+            string tempDir,
+            CancellationToken ct = default(CancellationToken))
+        {
+            if (string.IsNullOrWhiteSpace(imageUrl) || string.IsNullOrWhiteSpace(tempDir))
+                return null;
+
+            using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) })
+            {
+                http.DefaultRequestHeaders.UserAgent.ParseAdd(
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+
+                byte[] bytes;
+                using (var response = await http.GetAsync(imageUrl, HttpCompletionOption.ResponseContentRead, ct))
+                {
+                    if (!response.IsSuccessStatusCode)
+                        return null;
+                    bytes = await response.Content.ReadAsByteArrayAsync();
+                }
+
+                if (bytes == null || bytes.Length < 512)
+                    return null;
+
+                // Расширение должно соответствовать реальному содержимому:
+                // иначе MIME в теге не совпадёт с данными и обложка не откроется.
+                string ext = GuessImageExtension(bytes);
+                string path = Path.Combine(tempDir, "cover_" + Guid.NewGuid().ToString("N") + ext);
+
+                Directory.CreateDirectory(tempDir);
+                File.WriteAllBytes(path, bytes);
+                return path;
+            }
+        }
+
+        /// <summary>Определяет расширение картинки по первым байтам.</summary>
+        private static string GuessImageExtension(byte[] bytes)
+        {
+            if (bytes.Length > 3 && bytes[0] == 0x89 && bytes[1] == 0x50)
+                return ".png";
+            if (bytes.Length > 11 && bytes[0] == 'R' && bytes[1] == 'I'
+                && bytes[2] == 'F' && bytes[3] == 'F'
+                && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P')
+                return ".webp";
+            if (bytes.Length > 2 && bytes[0] == 0xFF && bytes[1] == 0xD8)
+                return ".jpg";
+            if (bytes.Length > 5 && bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F')
+                return ".gif";
+            return ".jpg";
         }
 
         // ----------------------------------------------------------------- служебное

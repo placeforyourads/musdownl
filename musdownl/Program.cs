@@ -21,6 +21,14 @@ namespace musdownl
             // yt-dlp и YouTube требуют современный TLS
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
 
+            // yt-dlp — это Python-приложение. Когда stdout перенаправлен, Python на русской
+            // Windows печатает в ANSI (cp1251), а YoutubeDLSharp читает вывод как UTF-8:
+            // путь к файлу с кириллическим именем приходит искажённым, File.Exists() его
+            // не находит, и теги записать некуда. Принудительный UTF-8 в дочернем процессе
+            // выравнивает кодировки. Ставим до запуска yt-dlp — переменные наследуются.
+            Environment.SetEnvironmentVariable("PYTHONIOENCODING", "utf-8");
+            Environment.SetEnvironmentVariable("PYTHONUTF8", "1");
+
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
@@ -304,6 +312,7 @@ namespace musdownl
 
         private readonly TextBox _txtUrl = new TextBox();
         private readonly Button _btnDownload = new Button();
+        private readonly ComboBox _cmbPlatform = new ComboBox();
         private readonly ComboBox _cmbMode = new ComboBox();
         private readonly ComboBox _cmbQuality = new ComboBox();
         private readonly ComboBox _cmbFormat = new ComboBox();
@@ -337,7 +346,10 @@ namespace musdownl
             _ytdl.OutputFolder = TempDir;
             // Без [%(id)s]: id не нужен в имени файла, название всегда непустое.
             _ytdl.OutputFileTemplate = "%(title)s.%(ext)s";
-            _ytdl.RestrictFilenames = true;
+            // Не RestrictFilenames: он выбрасывает вообще всё не-ASCII, и русские названия
+            // превращаются в пустую строку. WindowsFilenames чистит только запрещённые
+            // в Windows символы, сохраняя кириллицу и прочий Unicode.
+            _ytdl.RestrictFilenames = false;
             _ytdl.OverwriteFiles = true;
             _ytdl.IgnoreDownloadErrors = false;
 
@@ -407,6 +419,15 @@ namespace musdownl
             _btnDownload.Click += BtnDownload_Click;
             buttonPanel.Controls.Add(_btnDownload);
 
+            // Платформа: откуда качаем.
+            buttonPanel.Controls.Add(MakeCaption("Платформа:"));
+            _cmbPlatform.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbPlatform.Width = 120;
+            _cmbPlatform.Margin = new Padding(4, 4, 12, 0);
+            _cmbPlatform.Items.AddRange(new object[] { "YouTube", "SoundCloud" });
+            _cmbPlatform.SelectedIndex = 0;
+            buttonPanel.Controls.Add(_cmbPlatform);
+
             // Режим: видео или аудио.
             buttonPanel.Controls.Add(MakeCaption("Режим:"));
             _cmbMode.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -475,6 +496,10 @@ namespace musdownl
             root.Controls.Add(hint, 0, 5);
 
             Controls.Add(root);
+
+            // Подписываемся в конце: обработчик платформы трогает поля режима и формата,
+            // а они создаются ниже по коду.
+            _cmbPlatform.SelectedIndexChanged += CmbPlatform_SelectedIndexChanged;
         }
 
         private async void MainForm_Load(object sender, EventArgs e)
@@ -524,6 +549,10 @@ namespace musdownl
                 SetStatus(ytdlp != null && ffmpeg != null
                     ? "Готово. Вставьте ссылку и нажмите «Скачать видео»."
                     : "Не удалось подготовить yt-dlp/ffmpeg. Проверьте интернет и перезапустите.");
+
+                // SoundCloud не требует yt-dlp, но без ffmpeg нельзя конвертировать формат.
+                if (IsSoundCloud() && ffmpeg == null)
+                    Log("Внимание: без ffmpeg треки SoundCloud сохранятся в исходном формате.");
             }
             catch (Exception ex)
             {
@@ -573,6 +602,9 @@ namespace musdownl
             if (url == null)
                 return false;
 
+            if (IsSoundCloud())
+                return await DownloadSoundCloudAsync(url);
+
             if (_ytdl.YoutubeDLPath == null || _ytdl.FFmpegPath == null)
             {
                 MessageBox.Show(this, "yt-dlp/ffmpeg ещё не готовы. Дождитесь завершения подготовки.",
@@ -587,10 +619,10 @@ namespace musdownl
             OptionSet singleOptions = BuildSingleOptions();
 
             IMediaDownloader downloader = audioMode
-                ? (IMediaDownloader)new AudioDownloader(_ytdl, TempDir, SelectedAudioFormat(), singleOptions)
-                : new VideoDownloader(_ytdl, SelectedMaxHeight(), singleOptions);
+                ? (IMediaDownloader)new YoutubeAudioDownloader(_ytdl, TempDir, SelectedAudioFormat(), singleOptions)
+                : new YoutubeVideoDownloader(_ytdl, SelectedMaxHeight(), singleOptions);
 
-            var playlistDownloader = new PlaylistDownloader(
+            var playlistDownloader = new YoutubePlaylistDownloader(
                 _ytdl, TempDir, FilesDir, audioMode, SelectedMaxHeight(), SelectedAudioFormat(), _cacheOptions);
 
             _cts = new CancellationTokenSource();
@@ -663,10 +695,91 @@ namespace musdownl
             return success;
         }
 
+        /// <summary>Скачивание с SoundCloud: одиночный трек или плейлист/альбом.</summary>
+        private async Task<bool> DownloadSoundCloudAsync(string url)
+        {
+            _cts = new CancellationTokenSource();
+            bool success = false;
+
+            try
+            {
+                SetBusy(true, "SoundCloud: получение информации...");
+                Log(string.Empty);
+                Log("=== " + url + " ===");
+                Log("Платформа: SoundCloud, режим: аудио (" + _cmbFormat.SelectedItem + ") + теги");
+
+                var progress = new Progress<DownloadProgress>(OnProgressChanged);
+                var output = new Progress<string>(line =>
+                {
+                    if (!string.IsNullOrWhiteSpace(line))
+                        Log(line);
+                });
+
+                var downloader = new SoundCloudAudioDownloader(
+                    TempDir, SelectedAudioFormat(), _ytdl.FFmpegPath, Log);
+
+                // Плейлисты/альбомы SoundCloud живут по адресу /user/sets/name.
+                if (PlaylistSupport.LooksLikePlaylist(url))
+                {
+                    Log("Ссылка похожа на плейлист — качаю все треки в отдельную папку.");
+
+                    DownloadedPlaylist playlist = await downloader.DownloadPlaylistAsync(
+                        url, FilesDir, _cts.Token, progress, output);
+
+                    success = playlist != null && playlist.Tracks.Count > 0;
+                    _lastVideo = success ? playlist.Tracks[playlist.Tracks.Count - 1] : null;
+
+                    if (!success)
+                    {
+                        Log("ОШИБКА: в плейлисте не удалось скачать ни одного трека.");
+                        SetStatus("Плейлист SoundCloud пуст или недоступен.");
+                        return false;
+                    }
+
+                    Log(string.Format("Готово: {0} из {1} треков в {2}",
+                        playlist.Tracks.Count, playlist.TotalEntries, playlist.FolderPath));
+                    SetStatus(string.Format("Плейлист «{0}»: {1} треков",
+                        playlist.Title, playlist.Tracks.Count));
+                    _progress.Value = 0;
+                    return true;
+                }
+
+                DownloadedVideo video = await downloader.DownloadAsync(url, _cts.Token, progress, output);
+
+                _lastVideo = video;
+                success = true;
+
+                Log("Скачано: " + video.FilePath);
+                SetStatus("Аудио получено: " + video.Title);
+                _progress.Value = 0;
+            }
+            catch (OperationCanceledException)
+            {
+                SetStatus("Отменено.");
+            }
+            catch (Exception ex)
+            {
+                Log("ОШИБКА: " + ex.Message);
+                SetStatus("Ошибка скачивания.");
+            }
+            finally
+            {
+                SetBusy(false, null);
+
+                if (_cts != null)
+                {
+                    _cts.Dispose();
+                    _cts = null;
+                }
+            }
+
+            return success;
+        }
+
         /// <summary>Опции для скачивания одиночного файла: кэш + запрет разворота плейлиста.</summary>
         private OptionSet BuildSingleOptions()
         {
-            var options = new OptionSet { NoPlaylist = true };
+            var options = new OptionSet { NoPlaylist = true, WindowsFilenames = true };
 
             if (_cacheOptions != null && !string.IsNullOrWhiteSpace(_cacheOptions.CacheDir))
                 options.CacheDir = _cacheOptions.CacheDir;
@@ -719,7 +832,9 @@ namespace musdownl
             _busy = busy;
             _txtUrl.Enabled = !busy;
             _btnDownload.Enabled = !busy;
-            _cmbMode.Enabled = !busy;
+            _cmbPlatform.Enabled = !busy;
+            // SoundCloud умеет только аудио — режим для него заблокирован.
+            _cmbMode.Enabled = !busy && !IsSoundCloud();
             _cmbQuality.Enabled = !busy;
             _cmbFormat.Enabled = !busy;
 
@@ -742,6 +857,12 @@ namespace musdownl
         private bool IsAudioMode()
         {
             return _cmbMode.SelectedIndex == 1;
+        }
+
+        /// <summary>Выбрана ли платформа SoundCloud (индекс 1).</summary>
+        private bool IsSoundCloud()
+        {
+            return _cmbPlatform.SelectedIndex == 1;
         }
 
         /// <summary>Выбранная максимальная высота видео (1080/720/480/360).</summary>
@@ -780,6 +901,30 @@ namespace musdownl
             _cmbFormat.Visible = audio;
 
             _btnDownload.Text = audio ? "Скачать аудио" : "Скачать видео";
+        }
+
+        /// <summary>
+        /// SoundCloud отдаёт только аудио, поэтому при его выборе режим фиксируется
+        /// на «Аудио», а поле ссылки получает соответствующую подсказку.
+        /// </summary>
+        private void CmbPlatform_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            bool soundCloud = IsSoundCloud();
+
+            if (soundCloud)
+            {
+                _cmbMode.SelectedIndex = 1;
+                _cmbMode.Enabled = false;
+                _txtUrl.SetPlaceholder("https://soundcloud.com/artist/track");
+            }
+            else
+            {
+                _cmbMode.Enabled = _busy ? false : true;
+                _txtUrl.SetPlaceholder("https://www.youtube.com/watch?v=...");
+            }
+
+            // Подпись режима обновляем принудительно: SelectedIndex уже мог быть 1.
+            CmbMode_SelectedIndexChanged(null, EventArgs.Empty);
         }
 
         private void SetStatus(string text)
@@ -831,22 +976,33 @@ namespace musdownl
 
     internal static class UiExtensions
     {
+        // Текущее состояние заглушки для каждого поля: какое сообщение показано и видно ли оно.
+        private sealed class PlaceholderState
+        {
+            public string Text;
+            public bool Showing;
+        }
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TextBox, PlaceholderState>
+            Placeholders = new System.Runtime.CompilerServices.ConditionalWeakTable<TextBox, PlaceholderState>();
+
         /// <summary>
         /// PlaceholderText появился только в .NET 5+ WinForms.
         /// Для .NET Framework 4.7.2 делаем простую имитацию через серый текст.
         /// </summary>
         public static void AttachPlaceholder(this TextBox box, string placeholder)
         {
-            bool showing = true;
+            var state = new PlaceholderState { Text = placeholder, Showing = true };
+            Placeholders.Add(box, state);
 
             box.Text = placeholder;
             box.ForeColor = Color.Gray;
 
             box.GotFocus += (s, e) =>
             {
-                if (!showing)
+                if (!state.Showing)
                     return;
-                showing = false;
+                state.Showing = false;
                 box.Text = string.Empty;
                 box.ForeColor = Color.Black;
             };
@@ -854,22 +1010,44 @@ namespace musdownl
             box.LostFocus += (s, e) =>
             {
                 if (string.IsNullOrEmpty(box.Text))
-                {
-                    showing = true;
-                    box.Text = placeholder;
-                    box.ForeColor = Color.Gray;
-                }
+                    ApplyPlaceholder(box, state);
             };
 
             box.Enter += (s, e) =>
             {
-                if (showing)
+                if (state.Showing)
                 {
-                    showing = false;
+                    state.Showing = false;
                     box.Text = string.Empty;
                     box.ForeColor = Color.Black;
                 }
             };
+        }
+
+        /// <summary>
+        /// Меняет текст заглушки (например, при смене платформы).
+        /// Если пользователь ещё ничего не ввёл — подменяет и видимый текст.
+        /// </summary>
+        public static void SetPlaceholder(this TextBox box, string placeholder)
+        {
+            PlaceholderState state;
+            if (!Placeholders.TryGetValue(box, out state))
+            {
+                box.AttachPlaceholder(placeholder);
+                return;
+            }
+
+            state.Text = placeholder;
+
+            if (state.Showing)
+                ApplyPlaceholder(box, state);
+        }
+
+        private static void ApplyPlaceholder(TextBox box, PlaceholderState state)
+        {
+            state.Showing = true;
+            box.Text = state.Text;
+            box.ForeColor = Color.Gray;
         }
     }
 }

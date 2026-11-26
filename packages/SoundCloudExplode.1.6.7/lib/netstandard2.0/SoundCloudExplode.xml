@@ -1,0 +1,1061 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>SoundCloudExplode</name>
+    </assembly>
+    <members>
+        <member name="T:SoundCloudExplode.Common.Batch`1">
+            <summary>
+            Generic collection of items returned by a single request.
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Common.Batch`1" />.
+            </remarks>
+        </member>
+        <member name="M:SoundCloudExplode.Common.Batch`1.#ctor(System.Collections.Generic.IReadOnlyList{`0})">
+            <summary>
+            Generic collection of items returned by a single request.
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Common.Batch`1" />.
+            </remarks>
+        </member>
+        <member name="P:SoundCloudExplode.Common.Batch`1.Items">
+            <summary>
+            Items included in the batch.
+            </summary>
+        </member>
+        <member name="T:SoundCloudExplode.Common.IBatchItem">
+            <summary>
+            Represents an item that can be included in <see cref="T:SoundCloudExplode.Common.Batch`1" />.
+            This interface is used as a marker to enable extension methods.
+            </summary>
+        </member>
+        <member name="T:SoundCloudExplode.Common.BatchItemExtensions">
+            <summary>
+            Extensions for <see cref="T:SoundCloudExplode.Common.IBatchItem" />.
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.Common.BatchItemExtensions.CollectAsync``1(System.Collections.Generic.IAsyncEnumerable{``0})">
+            <summary>
+            Enumerates all items in the sequence and buffers them in memory.
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.Common.BatchItemExtensions.CollectAsync``1(System.Collections.Generic.IAsyncEnumerable{``0},System.Int32)">
+            <summary>
+            Enumerates a subset of items in the sequence and buffers them in memory.
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.Common.BatchItemExtensions.GetAwaiter``1(System.Collections.Generic.IAsyncEnumerable{``0})">
+            <inheritdoc cref="M:SoundCloudExplode.Common.BatchItemExtensions.CollectAsync``1(System.Collections.Generic.IAsyncEnumerable{``0})" />
+        </member>
+        <member name="T:SoundCloudExplode.Exceptions.PlaylistUnavailableException">
+            <summary>
+            Exception thrown when the requested playlist is unavailable.
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Exceptions.PlaylistUnavailableException"/>.
+            </remarks>
+        </member>
+        <member name="M:SoundCloudExplode.Exceptions.PlaylistUnavailableException.#ctor(System.String)">
+            <summary>
+            Exception thrown when the requested playlist is unavailable.
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Exceptions.PlaylistUnavailableException"/>.
+            </remarks>
+        </member>
+        <member name="T:SoundCloudExplode.Exceptions.RequestLimitExceededException">
+            <summary>
+            Exception thrown when Soundcloud denies a request because the client has exceeded rate limit.
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Exceptions.RequestLimitExceededException" />.
+            </remarks>
+        </member>
+        <member name="M:SoundCloudExplode.Exceptions.RequestLimitExceededException.#ctor(System.String)">
+            <summary>
+            Exception thrown when Soundcloud denies a request because the client has exceeded rate limit.
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Exceptions.RequestLimitExceededException" />.
+            </remarks>
+        </member>
+        <member name="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException">
+            <summary>
+            Exception thrown within <see cref="N:SoundCloudExplode"/>.
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>.
+            </remarks>
+            <param name="message"></param>
+        </member>
+        <member name="M:SoundCloudExplode.Exceptions.SoundcloudExplodeException.#ctor(System.String)">
+            <summary>
+            Exception thrown within <see cref="N:SoundCloudExplode"/>.
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>.
+            </remarks>
+            <param name="message"></param>
+        </member>
+        <member name="T:SoundCloudExplode.Exceptions.TrackUnavailableException">
+            <summary>
+            Exception thrown when the requested track is unavailable/blocked from country.
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Exceptions.TrackUnavailableException"/>.
+            </remarks>
+        </member>
+        <member name="M:SoundCloudExplode.Exceptions.TrackUnavailableException.#ctor(System.String)">
+            <summary>
+            Exception thrown when the requested track is unavailable/blocked from country.
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Exceptions.TrackUnavailableException"/>.
+            </remarks>
+        </member>
+        <member name="T:SoundCloudExplode.ISoundCloudClient">
+            <summary>
+            Interface for SoundCloud client operations.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.ISoundCloudClient.IsInitialized">
+            <summary>
+            Gets a value indicating whether the client is initialized.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.ISoundCloudClient.Search">
+            <summary>
+            Operations related to Soundcloud search.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.ISoundCloudClient.Tracks">
+            <summary>
+            Operations related to Soundcloud tracks.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.ISoundCloudClient.Playlists">
+            <summary>
+            Operations related to Soundcloud playlists/albums.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.ISoundCloudClient.Users">
+            <summary>
+            Operations related to Soundcloud users.
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.ISoundCloudClient.InitializeAsync(System.Threading.CancellationToken)">
+            <summary>
+            Initializes the client asynchronously.
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.ISoundCloudClient.GetClientIdAsync(System.Threading.CancellationToken)">
+            <summary>
+            Gets the client ID.
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.ISoundCloudClient.GetUrlKindAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Gets the kind of a SoundCloud URL.
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.ISoundCloudClient.DownloadAsync(SoundCloudExplode.Tracks.Track,System.String,System.IProgress{System.Double},System.Collections.Generic.Dictionary{System.String,System.String},System.Threading.CancellationToken)">
+            <summary>
+            Downloads a track to a file path.
+            </summary>
+        </member>
+        <member name="T:SoundCloudExplode.Playlists.IPlaylistClient">
+            <summary>
+            Defines the functionality for SoundCloud playlist/album operations.
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.Playlists.IPlaylistClient.IsUrlValidAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Checks for a valid playlist URL.
+            </summary>
+            <param name="url">The URL to validate.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Playlists.IPlaylistClient.GetAsync(System.String,System.Boolean,System.Threading.CancellationToken)">
+            <summary>
+            Gets the metadata for a playlist.
+            </summary>
+            <param name="url">The playlist URL.</param>
+            <param name="populateAllTracks">
+              Set to true to populate all tracks in the playlist.
+              If false, only the tracks id and playlist info will return.
+            </param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Playlists.IPlaylistClient.GetTrackBatchesAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates batches of tracks in a playlist.
+            </summary>
+            <param name="url">The playlist URL.</param>
+            <param name="offset">The offset for pagination.</param>
+            <param name="limit">The limit for the number of results.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Playlists.IPlaylistClient.GetTracksAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates all tracks in a playlist.
+            </summary>
+            <param name="url">The playlist URL.</param>
+            <param name="offset">The offset for pagination.</param>
+            <param name="limit">The limit for the number of results.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Playlists.IPlaylistClient.GetTracksAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates all tracks in a playlist.
+            </summary>
+            <param name="url">The playlist URL.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Playlists.Playlist.ToString">
+            <inheritdoc />
+        </member>
+        <member name="T:SoundCloudExplode.Playlists.PlaylistClient">
+            <summary>
+            Operations related to Soundcloud playlist/album.
+            (Note: Everything for Playlists and Albums are handled the same.)
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Playlists.PlaylistClient"/>.
+            </remarks>
+        </member>
+        <member name="M:SoundCloudExplode.Playlists.PlaylistClient.#ctor(System.Net.Http.HttpClient,SoundCloudExplode.Bridge.SoundcloudEndpoint)">
+            <summary>
+            Operations related to Soundcloud playlist/album.
+            (Note: Everything for Playlists and Albums are handled the same.)
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Playlists.PlaylistClient"/>.
+            </remarks>
+        </member>
+        <member name="M:SoundCloudExplode.Playlists.PlaylistClient.IsUrlValidAsync(System.String,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Playlists.PlaylistClient.GetAsync(System.String,System.Boolean,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Playlists.PlaylistClient.GetTrackBatchesAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Playlists.PlaylistClient.GetTracksAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Playlists.PlaylistClient.GetTracksAsync(System.String,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="T:SoundCloudExplode.Search.ISearchClient">
+            <summary>
+            Provides functionality to search SoundCloud for tracks, playlists, albums, and users.
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.Search.ISearchClient.IsUrlValid(System.String)">
+            <summary>
+            Checks if a given URL is a well-formed SoundCloud URL.
+            </summary>
+            <param name="url">The URL to validate.</param>
+            <returns>True if the URL is valid; otherwise, false.</returns>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Search.ISearchClient.GetSearchQueriesAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Gets a list of suggested search queries related to the specified query.
+            </summary>
+            <param name="query">The query string.</param>
+            <param name="offset">The offset of results (pagination).</param>
+            <param name="limit">The maximum number of results to return.</param>
+            <param name="cancellationToken">Cancellation token.</param>
+            <returns>A list of suggested search queries.</returns>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Search.ISearchClient.GetResultBatchesAsync(System.String,SoundCloudExplode.Search.SearchFilter,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates batches of search results by query and filter type.
+            </summary>
+            <param name="searchQuery">The search query.</param>
+            <param name="searchFilter">The type of search filter (track, user, playlist, etc.).</param>
+            <param name="offset">The offset of results (pagination).</param>
+            <param name="limit">The maximum number of results per batch.</param>
+            <param name="cancellationToken">Cancellation token.</param>
+            <returns>Async enumerable of result batches.</returns>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Search.ISearchClient.GetResultsAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates all search results by query without a specific filter.
+            </summary>
+            <param name="searchQuery">The search query.</param>
+            <param name="offset">Offset for pagination.</param>
+            <param name="limit">Limit for pagination.</param>
+            <param name="cancellationToken">Cancellation token.</param>
+            <returns>Async enumerable of raw search results.</returns>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Search.ISearchClient.GetTracksAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Gets track search results for the specified query.
+            </summary>
+            <param name="searchQuery">The search query.</param>
+            <param name="offset">Offset for pagination.</param>
+            <param name="limit">Limit for pagination.</param>
+            <param name="cancellationToken">Cancellation token.</param>
+            <returns>Async enumerable of <see cref="T:SoundCloudExplode.Search.TrackSearchResult"/> objects.</returns>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Search.ISearchClient.GetPlaylistsAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Gets playlist search results for the specified query.
+            </summary>
+            <param name="searchQuery">The search query.</param>
+            <param name="offset">Offset for pagination.</param>
+            <param name="limit">Limit for pagination.</param>
+            <param name="cancellationToken">Cancellation token.</param>
+            <returns>Async enumerable of <see cref="T:SoundCloudExplode.Search.PlaylistSearchResult"/> objects.</returns>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Search.ISearchClient.GetPlaylistsWithoutAlbumsAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Gets playlist results excluding albums for the specified query.
+            </summary>
+            <param name="searchQuery">The search query.</param>
+            <param name="offset">Offset for pagination.</param>
+            <param name="limit">Limit for pagination.</param>
+            <param name="cancellationToken">Cancellation token.</param>
+            <returns>Async enumerable of playlists without albums.</returns>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Search.ISearchClient.GetAlbumsAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Gets album search results for the specified query.
+            </summary>
+            <param name="searchQuery">The search query.</param>
+            <param name="offset">Offset for pagination.</param>
+            <param name="limit">Limit for pagination.</param>
+            <param name="cancellationToken">Cancellation token.</param>
+            <returns>Async enumerable of <see cref="T:SoundCloudExplode.Search.PlaylistSearchResult"/> representing albums.</returns>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Search.ISearchClient.GetUsersAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Gets user search results for the specified query.
+            </summary>
+            <param name="searchQuery">The search query.</param>
+            <param name="offset">Offset for pagination.</param>
+            <param name="limit">Limit for pagination.</param>
+            <param name="cancellationToken">Cancellation token.</param>
+            <returns>Async enumerable of <see cref="T:SoundCloudExplode.Search.UserSearchResult"/> objects.</returns>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="T:SoundCloudExplode.Search.ISearchResult">
+            <summary>
+            <p>
+                Abstract result returned by a search query.
+                Use pattern matching to handle specific instances of this type.
+            </p>
+            <p>
+                Can be either one of the following:
+                <list type="bullet">
+                    <item><see cref="T:SoundCloudExplode.Search.TrackSearchResult" /></item>
+                    <item><see cref="T:SoundCloudExplode.Search.PlaylistSearchResult" /></item>
+                    <item><see cref="T:SoundCloudExplode.Search.UserSearchResult" /></item>
+                </list>
+            </p>
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.Search.ISearchResult.Url">
+            <summary>
+            Result URL.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.Search.ISearchResult.Title">
+            <summary>
+            Result title.
+            </summary>
+        </member>
+        <member name="T:SoundCloudExplode.Search.SearchClient">
+            <summary>
+            Operations related to Soundcloud searching.
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Search.SearchClient"/>.
+            </remarks>
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.#ctor(System.Net.Http.HttpClient,SoundCloudExplode.Bridge.SoundcloudEndpoint)">
+            <summary>
+            Operations related to Soundcloud searching.
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Search.SearchClient"/>.
+            </remarks>
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.IsUrlValid(System.String)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.GetSearchQueriesAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.GetResultBatchesAsync(System.String,SoundCloudExplode.Search.SearchFilter,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.GetResultBatchesAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.GetResultBatchesAsync(System.String,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.GetResultsAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.GetResultsAsync(System.String,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.GetPlaylistsAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.GetPlaylistsAsync(System.String,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.GetPlaylistsWithoutAlbumsAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.GetPlaylistsWithoutAlbumsAsync(System.String,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.GetTracksAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.GetTracksAsync(System.String,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.GetUsersAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.GetUsersAsync(System.String,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.GetAlbumsAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Search.SearchClient.GetAlbumsAsync(System.String,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="T:SoundCloudExplode.Search.SearchFilter">
+            <summary>
+            Filter applied to a Soundcloud search query.
+            </summary>
+        </member>
+        <member name="F:SoundCloudExplode.Search.SearchFilter.None">
+            <summary>
+            No filter applied.
+            </summary>
+        </member>
+        <member name="F:SoundCloudExplode.Search.SearchFilter.Track">
+            <summary>
+            Only search for tracks.
+            </summary>
+        </member>
+        <member name="F:SoundCloudExplode.Search.SearchFilter.Playlist">
+            <summary>
+            Only search for playlists.
+            </summary>
+        </member>
+        <member name="F:SoundCloudExplode.Search.SearchFilter.PlaylistWithoutAlbums">
+            <summary>
+            Only search for playlists without albums.
+            </summary>
+        </member>
+        <member name="F:SoundCloudExplode.Search.SearchFilter.Album">
+            <summary>
+            Only search for albums.
+            </summary>
+        </member>
+        <member name="F:SoundCloudExplode.Search.SearchFilter.User">
+            <summary>
+            Only search for users.
+            </summary>
+        </member>
+        <member name="T:SoundCloudExplode.SoundCloudClient">
+            <summary>
+            Initializes an instance of <see cref="T:SoundCloudExplode.SoundCloudClient"/>.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SoundCloudClient.Search">
+            <summary>
+            Operations related to Soundcloud search.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SoundCloudClient.Tracks">
+            <summary>
+            Operations related to Soundcloud tracks.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SoundCloudClient.Playlists">
+            <summary>
+            Operations related to Soundcloud playlists/albums.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SoundCloudClient.Users">
+            <summary>
+            Operations related to Soundcloud users.
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.SoundCloudClient.#ctor(System.String,System.Net.Http.HttpClient,System.String)">
+            <summary>
+            Initializes an instance of <see cref="T:SoundCloudExplode.SoundCloudClient"/>.
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.SoundCloudClient.#ctor(System.String,System.Net.Http.HttpClient)">
+            <inheritdoc cref="T:SoundCloudExplode.SoundCloudClient"/>
+        </member>
+        <member name="M:SoundCloudExplode.SoundCloudClient.#ctor">
+            <inheritdoc cref="T:SoundCloudExplode.SoundCloudClient"/>
+        </member>
+        <member name="M:SoundCloudExplode.SoundCloudClient.#ctor(System.Net.Http.HttpClient)">
+            <inheritdoc cref="T:SoundCloudExplode.SoundCloudClient"/>
+        </member>
+        <member name="M:SoundCloudExplode.SoundCloudClient.#ctor(System.String,System.String)">
+            <summary>
+            Initializes an instance of <see cref="T:SoundCloudExplode.SoundCloudClient"/>.
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.SoundCloudClient.#ctor(System.String)">
+            <inheritdoc cref="T:SoundCloudExplode.SoundCloudClient"/>
+        </member>
+        <member name="M:SoundCloudExplode.SoundCloudClient.InitializeAsync(System.Threading.CancellationToken)">
+            <summary>
+            Sets Default ClientId
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.SoundCloudClient.GetClientIdAsync(System.Threading.CancellationToken)">
+            <summary>
+            Gets ClientId
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.SoundCloudClient.GetUrlKindAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Gets url kind of a SoundCloud link
+            </summary>
+            <param name="url"></param>
+            <param name="cancellationToken"></param>
+            <returns>Url <see cref="T:SoundCloudExplode.Common.Kind"/></returns>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"></exception>
+        </member>
+        <member name="M:SoundCloudExplode.SoundCloudClient.DownloadAsync(SoundCloudExplode.Tracks.Track,System.String,System.IProgress{System.Double},System.Collections.Generic.Dictionary{System.String,System.String},System.Threading.CancellationToken)">
+            <summary>
+            Downloads a track
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.Boolean">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.Kind">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.CreatorSubscription">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.Playlist">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.Product">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.Visual">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.Visuals">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.PlaylistSearchResult">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.TrackSearchResult">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.UserSearchResult">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.Format">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.Media">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.PublisherMetadata">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.Track">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.Transcoding">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.Badges">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.PlaylistUser">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.User">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.ListCreatorSubscription">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.ListPlaylist">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.ListVisual">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.ListTrack">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.ListTranscoding">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.DateTimeOffset">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.NullableDateTimeOffset">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.Uri">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.Int64">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.NullableInt64">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.Object">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.String">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.Default">
+            <summary>
+            The default <see cref="T:System.Text.Json.Serialization.JsonSerializerContext"/> associated with a default <see cref="T:System.Text.Json.JsonSerializerOptions"/> instance.
+            </summary>
+        </member>
+        <member name="P:SoundCloudExplode.SourceGenerationContext.GeneratedSerializerOptions">
+            <summary>
+            The source-generated options associated with this context.
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.SourceGenerationContext.#ctor">
+            <inheritdoc/>
+        </member>
+        <member name="M:SoundCloudExplode.SourceGenerationContext.#ctor(System.Text.Json.JsonSerializerOptions)">
+            <inheritdoc/>
+        </member>
+        <member name="M:SoundCloudExplode.SourceGenerationContext.GetTypeInfo(System.Type)">
+            <inheritdoc/>
+        </member>
+        <member name="T:SoundCloudExplode.Tracks.ITrackClient">
+            <summary>
+            Defines the functionality for SoundCloud track operations.
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.Tracks.ITrackClient.IsUrlValidAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Checks for a valid track URL.
+            </summary>
+            <param name="url">The URL to validate.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Tracks.ITrackClient.GetAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Gets the metadata associated with the specified track URL.
+            </summary>
+            <param name="url">The track URL.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Tracks.ITrackClient.GetUrlByIdAsync(System.Int64,System.Threading.CancellationToken)">
+            <summary>
+            Gets the URL of a track by its ID.
+            </summary>
+            <param name="trackId">The ID of the track.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Tracks.ITrackClient.GetByIdAsync(System.Int64,System.Threading.CancellationToken)">
+            <summary>
+            Gets the metadata for a track by its ID.
+            </summary>
+            <param name="trackId">The ID of the track.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Tracks.ITrackClient.GetDownloadUrlAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Gets the download URL for a track from its URL.
+            </summary>
+            <param name="url">The track URL.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Tracks.ITrackClient.GetDownloadUrlAsync(SoundCloudExplode.Tracks.Track,System.Threading.CancellationToken)">
+            <summary>
+            Gets the download URL for a track.
+            </summary>
+            <param name="track">The track object.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+            <exception cref="T:SoundCloudExplode.Exceptions.TrackUnavailableException"/>
+        </member>
+        <member name="P:SoundCloudExplode.Tracks.Track.PlaylistName">
+            <summary>
+            Name of playlist/album
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.Tracks.Track.ToString">
+            <inheritdoc />
+        </member>
+        <member name="T:SoundCloudExplode.Tracks.TrackClient">
+            <summary>
+            Operations related to Soundcloud tracks.
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Tracks.TrackClient"/>.
+            </remarks>
+        </member>
+        <member name="M:SoundCloudExplode.Tracks.TrackClient.#ctor(System.Net.Http.HttpClient,SoundCloudExplode.Bridge.SoundcloudEndpoint)">
+            <summary>
+            Operations related to Soundcloud tracks.
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Tracks.TrackClient"/>.
+            </remarks>
+        </member>
+        <member name="M:SoundCloudExplode.Tracks.TrackClient.IsUrlValidAsync(System.String,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Tracks.TrackClient.GetAsync(System.String,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Tracks.TrackClient.GetUrlByIdAsync(System.Int64,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Tracks.TrackClient.GetByIdAsync(System.Int64,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Tracks.TrackClient.GetDownloadUrlAsync(System.String,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Tracks.TrackClient.GetDownloadUrlAsync(SoundCloudExplode.Tracks.Track,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="T:SoundCloudExplode.Users.IUserClient">
+            <summary>
+            Defines the functionality for SoundCloud user operations.
+            </summary>
+        </member>
+        <member name="M:SoundCloudExplode.Users.IUserClient.IsUrlValid(System.String)">
+            <summary>
+            Checks for a valid user URL.
+            </summary>
+            <param name="url">The URL to validate.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Users.IUserClient.IsLikesUrlValid(System.String)">
+            <summary>
+            Checks for a valid user likes URL.
+            </summary>
+            <param name="url">The URL to validate.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Users.IUserClient.GetAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Gets the metadata for a user.
+            </summary>
+            <param name="url">The user URL.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Users.IUserClient.GetTrackBatchesAsync(System.String,SoundCloudExplode.Users.UserTrackSortBy,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates batches of tracks from a user.
+            </summary>
+            <param name="url">The user URL.</param>
+            <param name="trackQuery">The sorting criteria for tracks.</param>
+            <param name="offset">The offset for pagination.</param>
+            <param name="limit">The limit for the number of results.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Users.IUserClient.GetTracksAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates track results returned by the specified user URL.
+            </summary>
+            <param name="url">The user URL.</param>
+            <param name="offset">The offset for pagination.</param>
+            <param name="limit">The limit for the number of results.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Users.IUserClient.GetTracksAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates track results returned by the specified user URL.
+            </summary>
+            <param name="url">The user URL.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Users.IUserClient.GetPopularTracksAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates popular track results returned by the specified user URL.
+            </summary>
+            <param name="url">The user URL.</param>
+            <param name="offset">The offset for pagination.</param>
+            <param name="limit">The limit for the number of results.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Users.IUserClient.GetPopularTracksAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates popular track results returned by the specified user URL.
+            </summary>
+            <param name="url">The user URL.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Users.IUserClient.GetLikedTracksAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates liked track results returned by the specified user URL.
+            </summary>
+            <param name="url">The user URL.</param>
+            <param name="offset">The offset for pagination.</param>
+            <param name="limit">The limit for the number of results.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Users.IUserClient.GetLikedTracksAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates liked track results returned by the specified user URL.
+            </summary>
+            <param name="url">The user URL.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Users.IUserClient.GetPlaylistBatchesAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Gets tracks included in the specified user URL.
+            </summary>
+            <param name="url">The user URL.</param>
+            <param name="offset">The offset for pagination.</param>
+            <param name="limit">The limit for the number of results.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Users.IUserClient.GetPlaylistsAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates playlist results returned by the specified user URL.
+            </summary>
+            <param name="url">The user URL.</param>
+            <param name="offset">The offset for pagination.</param>
+            <param name="limit">The limit for the number of results.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Users.IUserClient.GetPlaylistsAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates playlist results returned by the specified user URL.
+            </summary>
+            <param name="url">The user URL.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Users.IUserClient.GetAlbumBatchesAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Gets tracks included in the specified user URL.
+            </summary>
+            <param name="url">The user URL.</param>
+            <param name="offset">The offset for pagination.</param>
+            <param name="limit">The limit for the number of results.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Users.IUserClient.GetAlbumsAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates album results returned by the specified user URL.
+            </summary>
+            <param name="url">The user URL.</param>
+            <param name="offset">The offset for pagination.</param>
+            <param name="limit">The limit for the number of results.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Users.IUserClient.GetAlbumsAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates album results returned by the specified user URL.
+            </summary>
+            <param name="url">The user URL.</param>
+            <param name="cancellationToken">A cancellation token.</param>
+        </member>
+        <member name="M:SoundCloudExplode.Users.User.ToString">
+            <inheritdoc />
+        </member>
+        <member name="T:SoundCloudExplode.Users.UserClient">
+            <summary>
+            Operations related to Soundcloud user.
+            (Note: Everything for Playlists and Albums are handled the same.)
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Users.UserClient"/>.
+            </remarks>
+        </member>
+        <member name="M:SoundCloudExplode.Users.UserClient.#ctor(System.Net.Http.HttpClient,SoundCloudExplode.Bridge.SoundcloudEndpoint)">
+            <summary>
+            Operations related to Soundcloud user.
+            (Note: Everything for Playlists and Albums are handled the same.)
+            </summary>
+            <remarks>
+            Initializes an instance of <see cref="T:SoundCloudExplode.Users.UserClient"/>.
+            </remarks>
+        </member>
+        <member name="M:SoundCloudExplode.Users.UserClient.IsUrlValid(System.String)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Users.UserClient.IsLikesUrlValid(System.String)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Users.UserClient.GetAsync(System.String,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Users.UserClient.GetTrackBatchesAsync(System.String,SoundCloudExplode.Users.UserTrackSortBy,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Users.UserClient.GetTracksAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Users.UserClient.GetTracksAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates track results returned by the specified user url.
+            </summary>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Users.UserClient.GetPopularTracksAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Users.UserClient.GetPopularTracksAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates popular track results returned by the specified user url.
+            </summary>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Users.UserClient.GetLikedTracksAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Users.UserClient.GetLikedTracksAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates liked track results returned by the specified user url.
+            </summary>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Users.UserClient.GetPlaylistBatchesAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Users.UserClient.GetPlaylistsAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Users.UserClient.GetPlaylistsAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates playlist results returned by the specified user url.
+            </summary>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="M:SoundCloudExplode.Users.UserClient.GetAlbumBatchesAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Users.UserClient.GetAlbumsAsync(System.String,System.Int32,System.Int32,System.Threading.CancellationToken)">
+            <inheritdoc />
+        </member>
+        <member name="M:SoundCloudExplode.Users.UserClient.GetAlbumsAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Enumerates album results returned by the specified user url.
+            </summary>
+            <exception cref="T:SoundCloudExplode.Exceptions.SoundcloudExplodeException"/>
+        </member>
+        <member name="T:SoundCloudExplode.Users.UserTrackSortBy">
+            <summary>
+            Sort applied to a SoundCloud user's tracks.
+            </summary>
+        </member>
+        <member name="F:SoundCloudExplode.Users.UserTrackSortBy.Default">
+            <summary>
+            Default sorting.
+            </summary>
+        </member>
+        <member name="F:SoundCloudExplode.Users.UserTrackSortBy.Popular">
+            <summary>
+            Sort by popular tracks.
+            </summary>
+        </member>
+        <member name="F:SoundCloudExplode.Users.UserTrackSortBy.Likes">
+            <summary>
+            Sort by liked tracks.
+            </summary>
+        </member>
+        <member name="T:SoundCloudExplode.Utils.Randomizer">
+            <summary>
+            Wrapper class for thread-safe generation of pseudo-random numbers.
+            Lazy-load singleton for ThreadStatic <see cref="T:System.Random"/>.
+            </summary>
+        </member>
+    </members>
+</doc>
