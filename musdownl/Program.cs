@@ -1,0 +1,876 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using YoutubeDLSharp;
+using YoutubeDLSharp.Metadata;
+using YoutubeDLSharp.Options;
+
+namespace musdownl
+{
+    internal static class Program
+    {
+        [STAThread]
+        private static void Main(string[] args)
+        {
+            // yt-dlp и YouTube требуют современный TLS
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            // Инициализация путей и показ реальной причины, если что-то не так.
+            AppPaths.Initialize();
+
+            try
+            {
+                Application.Run(new MainForm());
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    "Не удалось запустить приложение.\n\n" + ex,
+                    "Ошибка запуска", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Рабочие папки приложения. Всё держим рядом с exe: там запись разрешена всегда.
+    /// Если и это недоступно — уходим в %LOCALAPPDATA%, и лишь в последнюю очередь в %TEMP%.
+    /// </summary>
+    internal static class AppPaths
+    {
+        public static string Root { get; private set; }
+        public static string FilesDir { get; private set; }
+        public static string BinDir { get; private set; }
+        public static string TempDir { get; private set; }
+        public static string InitWarning { get; private set; }
+
+        public static void Initialize()
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string tempPath = Path.GetTempPath();
+
+            var candidates = new[]
+            {
+                baseDir,
+                string.IsNullOrWhiteSpace(localAppData) ? null : Path.Combine(localAppData, "musdownl"),
+                string.IsNullOrWhiteSpace(tempPath) ? null : Path.Combine(tempPath, "musdownl")
+            };
+
+            foreach (string candidate in candidates)
+            {
+                if (string.IsNullOrWhiteSpace(candidate))
+                    continue;
+
+                if (!IsWritable(candidate, out string error))
+                {
+                    InitWarning = (InitWarning ?? string.Empty)
+                        + "Нет доступа на запись: " + candidate + " (" + error + ")" + Environment.NewLine;
+                    continue;
+                }
+
+                Root = candidate;
+                break;
+            }
+
+            if (Root == null)
+            {
+                // Совсем плохо: остаёмся на каталоге приложения, ошибки покажем в логе окна.
+                Root = baseDir;
+                InitWarning = (InitWarning ?? string.Empty)
+                    + "Не найдено ни одной папки с правом записи. Используется " + baseDir + Environment.NewLine;
+            }
+
+            FilesDir = Path.Combine(Root, "files");
+            BinDir = Path.Combine(Root, "bin");
+            TempDir = Path.Combine(Root, "temp");
+
+            foreach (string dir in new[] { FilesDir, BinDir, TempDir })
+            {
+                try
+                {
+                    Directory.CreateDirectory(dir);
+                }
+                catch (Exception ex)
+                {
+                    InitWarning = (InitWarning ?? string.Empty)
+                        + "Не удалось создать " + dir + ": " + ex.Message + Environment.NewLine;
+                }
+            }
+
+            // Ключевой момент: yt-dlp и ffmpeg наследуют TMP/TEMP от нашего процесса.
+            // Подменяем их на нашу папку, иначе они лезут в системный %TEMP% и падают.
+            TrySetEnvironment("TMP", TempDir);
+            TrySetEnvironment("TEMP", TempDir);
+            TrySetEnvironment("TMPDIR", TempDir);
+        }
+
+        private static void TrySetEnvironment(string name, string value)
+        {
+            try
+            {
+                Environment.SetEnvironmentVariable(name, value);
+            }
+            catch (Exception ex)
+            {
+                InitWarning = (InitWarning ?? string.Empty)
+                    + "Не удалось задать " + name + ": " + ex.Message + Environment.NewLine;
+            }
+        }
+
+        /// <summary>Создаёт папку и реально проверяет запись/удаление файла.</summary>
+        public static bool IsWritable(string directory, out string error)
+        {
+            error = null;
+
+            try
+            {
+                Directory.CreateDirectory(directory);
+
+                string probe = Path.Combine(directory, ".write_test_" + Guid.NewGuid().ToString("N"));
+                File.WriteAllText(probe, "ok");
+                File.Delete(probe);
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Скачанный файл как объект: путь + метаданные yt-dlp.
+    /// Объект можно передать дальше по коду или сохранить в \files.
+    /// </summary>
+    public sealed class DownloadedVideo
+    {
+        public string FilePath { get; private set; }
+
+        public VideoData Metadata { get; private set; }
+
+        public string Title
+        {
+            get
+            {
+                if (Metadata != null && !string.IsNullOrWhiteSpace(Metadata.Title))
+                    return Metadata.Title;
+                return Path.GetFileNameWithoutExtension(FilePath);
+            }
+        }
+
+        public bool IsAudio
+        {
+            get
+            {
+                string ext = Path.GetExtension(FilePath).ToLowerInvariant();
+                return ext == ".mp3" || ext == ".m4a" || ext == ".aac" || ext == ".flac"
+                    || ext == ".opus" || ext == ".ogg" || ext == ".wav" || ext == ".wma";
+            }
+        }
+
+        public DownloadedVideo(string filePath, VideoData metadata)
+        {
+            if (string.IsNullOrWhiteSpace(filePath))
+                throw new ArgumentException("Путь к скачанному файлу пуст.", nameof(filePath));
+
+            FilePath = filePath;
+            Metadata = metadata;
+        }
+
+        /// <summary>
+        /// Теги, собранные из метаданных yt-dlp, в виде обычных данных.
+        /// Их можно сериализовать в JSON и передать дальше по коду.
+        /// </summary>
+        public AudioTagData Tags
+        {
+            get
+            {
+                return AudioTags.FromMetadata(Metadata, Title);
+            }
+        }
+
+        /// <summary>Теги в виде JSON-строки.</summary>
+        public string TagsJson
+        {
+            get
+            {
+                return AudioTags.ToJson(Tags);
+            }
+        }
+
+        /// <summary>
+        /// Копирует файл в указанную папку.
+        /// Для аудио дополнительно прописывает теги через <see cref="AudioTags"/>.
+        /// </summary>
+        public string SaveTo(string folder, string coverPath = null, bool applyTags = true)
+        {
+            if (string.IsNullOrWhiteSpace(folder))
+                throw new ArgumentException("Не указана папка для сохранения.", nameof(folder));
+
+            Directory.CreateDirectory(folder);
+
+            string target = BuildTargetPath(folder);
+            File.Copy(FilePath, target, true);
+
+            if (applyTags && IsAudio)
+            {
+                try
+                {
+                    AudioTags.Apply(target, Tags, coverPath);
+                }
+                catch (Exception ex)
+                {
+                    // Теги не критичны: файл уже сохранён.
+                    System.Diagnostics.Debug.WriteLine("Tags: " + ex);
+                }
+            }
+
+            return target;
+        }
+
+        private string BuildTargetPath(string folder)
+        {
+            string safeTitle = SanitizeFileName(Title);
+            string ext = Path.GetExtension(FilePath);
+            string candidate = Path.Combine(folder, safeTitle + ext);
+            int n = 1;
+            while (File.Exists(candidate))
+            {
+                candidate = Path.Combine(folder, string.Format("{0} ({1}){2}", safeTitle, n, ext));
+                n++;
+            }
+            return candidate;
+        }
+
+        /// <summary>Безопасное имя файла/папки: без id в скобках и без запрещённых символов.</summary>
+        public static string SanitizeFileName(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return "video";
+
+            // Убираем только последнюю группу в квадратных скобках — там id ролика.
+            name = RemoveLastBracketedPart(name);
+
+            char[] invalid = Path.GetInvalidFileNameChars();
+            var sb = new StringBuilder(name.Length);
+            foreach (char c in name)
+                sb.Append(invalid.Contains(c) ? '_' : c);
+
+            string result = sb.ToString().Trim().TrimEnd('.');
+            if (result.Length == 0)
+                result = "video";
+            if (result.Length > 120)
+                result = result.Substring(0, 120).Trim();
+            return result;
+        }
+
+        /// <summary>
+        /// Удаляет последнюю группу вида [ ... ] (id ролика) и схлопывает лишние пробелы.
+        /// Если скобок нет — возвращает строку без изменений.
+        /// </summary>
+        private static string RemoveLastBracketedPart(string value)
+        {
+            int close = value.LastIndexOf(']');
+            if (close < 0)
+                return value;
+
+            int open = value.LastIndexOf('[', close);
+            if (open < 0)
+                return value;
+
+            string cleaned = value.Remove(open, close - open + 1);
+            cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"\s{2,}", " ");
+            return cleaned.Trim();
+        }
+    }
+
+    public sealed class MainForm : Form
+    {
+        // Папки берём из AppPaths: они уже проверены на запись при старте.
+        private static string FilesDir { get { return AppPaths.FilesDir; } }
+        private static string BinDir { get { return AppPaths.BinDir; } }
+        private static string TempDir { get { return AppPaths.TempDir; } }
+
+        private readonly TextBox _txtUrl = new TextBox();
+        private readonly Button _btnDownload = new Button();
+        private readonly ComboBox _cmbMode = new ComboBox();
+        private readonly ComboBox _cmbQuality = new ComboBox();
+        private readonly ComboBox _cmbFormat = new ComboBox();
+        private Label _lblQuality = new Label();
+        private Label _lblFormat = new Label();
+        private readonly ProgressBar _progress = new ProgressBar();
+        private readonly Label _lblStatus = new Label();
+        private readonly TextBox _txtLog = new TextBox();
+
+        private readonly YoutubeDL _ytdl = new YoutubeDL();
+        private OptionSet _cacheOptions;
+        private CancellationTokenSource _cts;
+        private DownloadedVideo _lastVideo;
+        private bool _busy;
+
+        public MainForm()
+        {
+            Text = "musdownl — скачивание и теги аудио/видео";
+            Width = 860;
+            Height = 560;
+            MinimumSize = new Size(640, 420);
+            StartPosition = FormStartPosition.CenterScreen;
+            Font = new Font("Segoe UI", 9F);
+
+            BuildLayout();
+
+            // Папки уже созданы и проверены в AppPaths.Initialize() до запуска формы.
+            if (!string.IsNullOrEmpty(AppPaths.InitWarning))
+                Log(AppPaths.InitWarning.TrimEnd());
+
+            _ytdl.OutputFolder = TempDir;
+            // Без [%(id)s]: id не нужен в имени файла, название всегда непустое.
+            _ytdl.OutputFileTemplate = "%(title)s.%(ext)s";
+            _ytdl.RestrictFilenames = true;
+            _ytdl.OverwriteFiles = true;
+            _ytdl.IgnoreDownloadErrors = false;
+
+            // yt-dlp по умолчанию кэширует во временную папку ОС — уводим кэш к себе.
+            _cacheOptions = new OptionSet
+            {
+                CacheDir = Path.Combine(Path.GetFullPath(Path.Combine(TempDir, "..")), "cache", "yt-dlp-cache")
+            };
+
+            Load += MainForm_Load;
+            FormClosing += MainForm_FormClosing;
+        }
+
+        private void BuildLayout()
+        {
+            var root = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 6,
+                Padding = new Padding(10)
+            };
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // URL
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // кнопки
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // прогресс
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // статус
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // лог
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));     // подсказка
+
+            // --- строка ввода ссылки ---
+            var inputPanel = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 1,
+                AutoSize = true,
+                Margin = new Padding(0, 0, 0, 8)
+            };
+            inputPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            inputPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+            inputPanel.Controls.Add(new Label
+            {
+                Text = "Ссылка:",
+                AutoSize = true,
+                Anchor = AnchorStyles.Left,
+                Margin = new Padding(0, 7, 8, 0)
+            }, 0, 0);
+
+            _txtUrl.Dock = DockStyle.Fill;
+            _txtUrl.Margin = new Padding(0, 4, 0, 0);
+            _txtUrl.AttachPlaceholder("https://www.youtube.com/watch?v=...");
+            inputPanel.Controls.Add(_txtUrl, 1, 0);
+
+            // --- кнопки и выбор режима ---
+            var buttonPanel = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                WrapContents = true,
+                Margin = new Padding(0, 0, 0, 8)
+            };
+
+            _btnDownload.Text = "Скачать видео";
+            _btnDownload.AutoSize = true;
+            _btnDownload.Padding = new Padding(12, 4, 12, 4);
+            _btnDownload.Click += BtnDownload_Click;
+            buttonPanel.Controls.Add(_btnDownload);
+
+            // Режим: видео или аудио.
+            buttonPanel.Controls.Add(MakeCaption("Режим:"));
+            _cmbMode.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbMode.Width = 150;
+            _cmbMode.Margin = new Padding(4, 4, 12, 0);
+            _cmbMode.Items.AddRange(new object[] { "Видео", "Аудио" });
+            _cmbMode.SelectedIndex = 0;
+            _cmbMode.SelectedIndexChanged += CmbMode_SelectedIndexChanged;
+            buttonPanel.Controls.Add(_cmbMode);
+
+            // Качество видео: 1080/720/480/360.
+            _lblQuality = MakeCaption("Качество:");
+            buttonPanel.Controls.Add(_lblQuality);
+            _cmbQuality.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbQuality.Width = 110;
+            _cmbQuality.Margin = new Padding(4, 4, 12, 0);
+            _cmbQuality.Items.AddRange(new object[] { "1080p", "720p", "480p", "360p" });
+            _cmbQuality.SelectedIndex = 0;
+            buttonPanel.Controls.Add(_cmbQuality);
+
+            // Формат аудио: mp3/m4a/wav/flac.
+            _lblFormat = MakeCaption("Формат:");
+            _lblFormat.Visible = false;
+            buttonPanel.Controls.Add(_lblFormat);
+            _cmbFormat.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbFormat.Width = 90;
+            _cmbFormat.Margin = new Padding(4, 4, 12, 0);
+            _cmbFormat.Items.AddRange(new object[] { ".mp3", ".m4a", ".wav", ".flac" });
+            _cmbFormat.SelectedIndex = 0;
+            _cmbFormat.Visible = false;
+            buttonPanel.Controls.Add(_cmbFormat);
+
+            // --- прогресс ---
+            _progress.Dock = DockStyle.Fill;
+            _progress.Height = 18;
+            _progress.Margin = new Padding(0, 0, 0, 6);
+
+            // --- статус ---
+            _lblStatus.Text = "Готово.";
+            _lblStatus.AutoSize = true;
+            _lblStatus.Margin = new Padding(0, 0, 0, 6);
+
+            // --- лог ---
+            _txtLog.Dock = DockStyle.Fill;
+            _txtLog.Multiline = true;
+            _txtLog.ReadOnly = true;
+            _txtLog.ScrollBars = ScrollBars.Vertical;
+            _txtLog.BackColor = Color.White;
+            _txtLog.Font = new Font("Consolas", 9F);
+            _txtLog.Margin = new Padding(0, 0, 0, 6);
+
+            // --- подсказка ---
+            var hint = new Label
+            {
+                AutoSize = true,
+                ForeColor = Color.DimGray,
+                Text = "Файлы сохраняются в " + FilesDir + " (плейлисты — в отдельную папку)",
+                Margin = new Padding(0)
+            };
+
+            root.Controls.Add(inputPanel, 0, 0);
+            root.Controls.Add(buttonPanel, 0, 1);
+            root.Controls.Add(_progress, 0, 2);
+            root.Controls.Add(_lblStatus, 0, 3);
+            root.Controls.Add(_txtLog, 0, 4);
+            root.Controls.Add(hint, 0, 5);
+
+            Controls.Add(root);
+        }
+
+        private async void MainForm_Load(object sender, EventArgs e)
+        {
+            await EnsureBinariesAsync();
+        }
+
+        /// <summary>
+        /// Готовит yt-dlp и ffmpeg: они встроены в exe и распаковываются в <see cref="BinDir"/>
+        /// при первом запуске. Скачивание не используется.
+        /// </summary>
+        private async Task EnsureBinariesAsync()
+        {
+            string ytdlp = null;
+            string ffmpeg = null;
+
+            try
+            {
+                SetBusy(true, "Подготовка yt-dlp и ffmpeg...");
+
+                // Распаковка тяжёлая (десятки мегабайт) — уводим с UI-потока.
+                bool ok = await Task.Run(() => EmbeddedBinaries.Ensure(BinDir, Log));
+
+                ytdlp = ResolveTool(Utils.YtDlpBinaryName);
+                ffmpeg = ResolveTool(Utils.FfmpegBinaryName);
+
+                // Крайний случай: ресурса нет или распаковка не удалась — пробуем докачать.
+                if (!ok || ytdlp == null || ffmpeg == null)
+                {
+                    Log("Встроенные бинарники недоступны — пробую скачать...");
+                    SetStatus("Скачивание yt-dlp и ffmpeg...");
+
+                    await Utils.DownloadBinaries(skipExisting: true,
+                                                 directoryPath: BinDir,
+                                                 downloadJSRuntime: false);
+
+                    ytdlp = ResolveTool(Utils.YtDlpBinaryName);
+                    ffmpeg = ResolveTool(Utils.FfmpegBinaryName);
+                }
+
+                _ytdl.YoutubeDLPath = ytdlp;
+                _ytdl.FFmpegPath = ffmpeg;
+
+                Log("yt-dlp: " + (ytdlp ?? "НЕ НАЙДЕН"));
+                Log("ffmpeg: " + (ffmpeg ?? "НЕ НАЙДЕН"));
+
+                SetStatus(ytdlp != null && ffmpeg != null
+                    ? "Готово. Вставьте ссылку и нажмите «Скачать видео»."
+                    : "Не удалось подготовить yt-dlp/ffmpeg. Проверьте интернет и перезапустите.");
+            }
+            catch (Exception ex)
+            {
+                Log("Ошибка подготовки yt-dlp/ffmpeg: " + ex.Message);
+                SetStatus("Ошибка подготовки yt-dlp/ffmpeg.");
+            }
+            finally
+            {
+                SetBusy(false, null);
+            }
+        }
+
+        private static string ResolveTool(string binaryName)
+        {
+            string local = Path.Combine(BinDir, binaryName);
+            if (File.Exists(local))
+                return local;
+
+            try
+            {
+                string fromPath = Utils.GetFullPath(binaryName);
+                if (!string.IsNullOrWhiteSpace(fromPath) && File.Exists(fromPath))
+                    return fromPath;
+            }
+            catch
+            {
+                // нет в PATH
+            }
+
+            return null;
+        }
+
+        // ---------------------------------------------------------------- скачать
+
+        private async void BtnDownload_Click(object sender, EventArgs e)
+        {
+            await DownloadAsync();
+        }
+
+        /// <summary>
+        /// Качает файл по ссылке из поля ввода и кладёт результат в <see cref="_lastVideo"/>.
+        /// Возвращает true, если файл получен.
+        /// </summary>
+        private async Task<bool> DownloadAsync()
+        {
+            string url = GetUrl();
+            if (url == null)
+                return false;
+
+            if (_ytdl.YoutubeDLPath == null || _ytdl.FFmpegPath == null)
+            {
+                MessageBox.Show(this, "yt-dlp/ffmpeg ещё не готовы. Дождитесь завершения подготовки.",
+                                "Не готово", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+
+            bool audioMode = IsAudioMode();
+
+            // Для одиночного файла запрещаем yt-dlp разворачивать list= в плейлист:
+            // иначе ссылка watch?v=...&list=... утянет весь список.
+            OptionSet singleOptions = BuildSingleOptions();
+
+            IMediaDownloader downloader = audioMode
+                ? (IMediaDownloader)new AudioDownloader(_ytdl, TempDir, SelectedAudioFormat(), singleOptions)
+                : new VideoDownloader(_ytdl, SelectedMaxHeight(), singleOptions);
+
+            var playlistDownloader = new PlaylistDownloader(
+                _ytdl, TempDir, FilesDir, audioMode, SelectedMaxHeight(), SelectedAudioFormat(), _cacheOptions);
+
+            _cts = new CancellationTokenSource();
+            bool success = false;
+
+            try
+            {
+                SetBusy(true, "Получение информации о видео...");
+                Log(string.Empty);
+                Log("=== " + url + " ===");
+                Log(audioMode
+                    ? "Режим: аудио (" + _cmbFormat.SelectedItem + ") + теги"
+                    : "Режим: видео (" + _cmbQuality.SelectedItem + ", MP4)");
+
+                var progress = new Progress<DownloadProgress>(OnProgressChanged);
+                var output = new Progress<string>(line =>
+                {
+                    if (!string.IsNullOrWhiteSpace(line))
+                        Log(line);
+                });
+
+                // Сначала пробуем плейлист: он сам сообщит, если ссылка одиночная.
+                DownloadedPlaylist playlist = null;
+                if (PlaylistSupport.LooksLikePlaylist(url))
+                {
+                    playlist = await playlistDownloader.TryDownloadAsync(url, _cts.Token, progress, output);
+                }
+
+                if (playlist != null)
+                {
+                    success = playlist.Tracks.Count > 0;
+                    _lastVideo = playlist.Tracks.Count > 0 ? playlist.Tracks[playlist.Tracks.Count - 1] : null;
+
+                    Log(string.Format("Готово: {0} из {1} треков в {2}",
+                        playlist.Tracks.Count, playlist.TotalEntries, playlist.FolderPath));
+                    SetStatus(string.Format("Плейлист «{0}»: {1} треков", playlist.Title, playlist.Tracks.Count));
+                    _progress.Value = 0;
+                    return success;
+                }
+
+                DownloadedVideo video = await downloader.DownloadAsync(url, _cts.Token, progress, output);
+
+                _lastVideo = video;
+                success = true;
+
+                Log("Скачано: " + video.FilePath);
+                SetStatus("Видео получено: " + video.Title);
+                _progress.Value = 0;
+            }
+            catch (OperationCanceledException)
+            {
+                SetStatus("Отменено.");
+            }
+            catch (Exception ex)
+            {
+                Log("ОШИБКА: " + ex.Message);
+                SetStatus("Ошибка скачивания.");
+            }
+            finally
+            {
+                SetBusy(false, null);
+
+                if (_cts != null)
+                {
+                    _cts.Dispose();
+                    _cts = null;
+                }
+            }
+
+            return success;
+        }
+
+        /// <summary>Опции для скачивания одиночного файла: кэш + запрет разворота плейлиста.</summary>
+        private OptionSet BuildSingleOptions()
+        {
+            var options = new OptionSet { NoPlaylist = true };
+
+            if (_cacheOptions != null && !string.IsNullOrWhiteSpace(_cacheOptions.CacheDir))
+                options.CacheDir = _cacheOptions.CacheDir;
+
+            return options;
+        }
+
+        /// <summary>Читает и валидирует ссылку из поля ввода. Возвращает null, если ссылка не годится.</summary>
+        private string GetUrl()
+        {
+            // серый текст — это заглушка, а не введённая ссылка
+            string url = _txtUrl.ForeColor == Color.Gray ? string.Empty : _txtUrl.Text.Trim();
+
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                MessageBox.Show(this, "Вставьте ссылку на видео.", "Ссылка не указана",
+                                MessageBoxButtons.OK, MessageBoxIcon.Information);
+                _txtUrl.Focus();
+                return null;
+            }
+
+            if (!Uri.IsWellFormedUriString(url, UriKind.Absolute))
+            {
+                MessageBox.Show(this, "Ссылка выглядит некорректной.", "Ошибка",
+                                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return null;
+            }
+
+            return url;
+        }
+
+        private void OnProgressChanged(DownloadProgress p)
+        {
+            int value = (int)Math.Round(Math.Max(0, Math.Min(1, p.Progress)) * 100);
+            if (value >= _progress.Minimum && value <= _progress.Maximum)
+                _progress.Value = value;
+
+            string state = p.State == DownloadState.Downloading ? "Скачивание"
+                         : p.State == DownloadState.PostProcessing ? "Обработка"
+                         : p.State.ToString();
+
+            SetStatus(string.Format("{0}: {1}%  {2}  ETA {3}",
+                state, value, p.DownloadSpeed ?? "", p.ETA ?? ""));
+        }
+
+        // ---------------------------------------------------------------- служебное
+
+        private void SetBusy(bool busy, string status)
+        {
+            _busy = busy;
+            _txtUrl.Enabled = !busy;
+            _btnDownload.Enabled = !busy;
+            _cmbMode.Enabled = !busy;
+            _cmbQuality.Enabled = !busy;
+            _cmbFormat.Enabled = !busy;
+
+            if (!string.IsNullOrEmpty(status))
+                SetStatus(status);
+        }
+
+        /// <summary>Подпись рядом с выпадающим списком.</summary>
+        private static Label MakeCaption(string text)
+        {
+            return new Label
+            {
+                Text = text,
+                AutoSize = true,
+                Margin = new Padding(0, 8, 0, 0)
+            };
+        }
+
+        /// <summary>Выбран ли аудиорежим.</summary>
+        private bool IsAudioMode()
+        {
+            return _cmbMode.SelectedIndex == 1;
+        }
+
+        /// <summary>Выбранная максимальная высота видео (1080/720/480/360).</summary>
+        private int SelectedMaxHeight()
+        {
+            switch (_cmbQuality.SelectedIndex)
+            {
+                case 0: return 1080;
+                case 1: return 720;
+                case 2: return 480;
+                case 3: return 360;
+                default: return 1080;
+            }
+        }
+
+        /// <summary>Выбранный формат аудио.</summary>
+        private AudioConversionFormat SelectedAudioFormat()
+        {
+            switch (_cmbFormat.SelectedIndex)
+            {
+                case 1: return AudioConversionFormat.M4a;
+                case 2: return AudioConversionFormat.Wav;
+                case 3: return AudioConversionFormat.Flac;
+                default: return AudioConversionFormat.Mp3;
+            }
+        }
+
+        /// <summary>Показывает настройки, относящиеся к выбранному режиму.</summary>
+        private void CmbMode_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            bool audio = IsAudioMode();
+
+            _lblQuality.Visible = !audio;
+            _cmbQuality.Visible = !audio;
+            _lblFormat.Visible = audio;
+            _cmbFormat.Visible = audio;
+
+            _btnDownload.Text = audio ? "Скачать аудио" : "Скачать видео";
+        }
+
+        private void SetStatus(string text)
+        {
+            _lblStatus.Text = text ?? string.Empty;
+        }
+
+        private void Log(string line)
+        {
+            // Пишут и из фонового потока (распаковка бинарников) — маршалим в UI-поток.
+            if (InvokeRequired)
+            {
+                try
+                {
+                    BeginInvoke(new Action<string>(Log), line);
+                }
+                catch (InvalidOperationException)
+                {
+                    // Окно уже закрывается.
+                }
+                return;
+            }
+
+            if (_txtLog.TextLength > 200000)
+                _txtLog.Clear();
+
+            _txtLog.AppendText(line + Environment.NewLine);
+        }
+
+        private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
+        {
+            if (_busy)
+            {
+                DialogResult answer = MessageBox.Show(this,
+                    "Идёт скачивание/сохранение. Прервать и закрыть?",
+                    "Подтверждение", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+
+                if (answer != DialogResult.Yes)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+
+                if (_cts != null)
+                    _cts.Cancel();
+            }
+        }
+    }
+
+    internal static class UiExtensions
+    {
+        /// <summary>
+        /// PlaceholderText появился только в .NET 5+ WinForms.
+        /// Для .NET Framework 4.7.2 делаем простую имитацию через серый текст.
+        /// </summary>
+        public static void AttachPlaceholder(this TextBox box, string placeholder)
+        {
+            bool showing = true;
+
+            box.Text = placeholder;
+            box.ForeColor = Color.Gray;
+
+            box.GotFocus += (s, e) =>
+            {
+                if (!showing)
+                    return;
+                showing = false;
+                box.Text = string.Empty;
+                box.ForeColor = Color.Black;
+            };
+
+            box.LostFocus += (s, e) =>
+            {
+                if (string.IsNullOrEmpty(box.Text))
+                {
+                    showing = true;
+                    box.Text = placeholder;
+                    box.ForeColor = Color.Gray;
+                }
+            };
+
+            box.Enter += (s, e) =>
+            {
+                if (showing)
+                {
+                    showing = false;
+                    box.Text = string.Empty;
+                    box.ForeColor = Color.Black;
+                }
+            };
+        }
+    }
+}
+
