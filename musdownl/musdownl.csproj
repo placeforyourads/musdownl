@@ -92,6 +92,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
+    <Compile Include="DownloadStatusList.cs" />
     <Compile Include="YoutubeVideoDownloader.cs" />
     <Compile Include="YoutubePlaylistDownloader.cs" />
     <Compile Include="YoutubeAudioDownloader.cs" />

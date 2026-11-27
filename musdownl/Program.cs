@@ -321,6 +321,7 @@ namespace musdownl
         private readonly ProgressBar _progress = new ProgressBar();
         private readonly Label _lblStatus = new Label();
         private readonly TextBox _txtLog = new TextBox();
+        private readonly DownloadStatusList _statusList = new DownloadStatusList();
 
         private readonly YoutubeDL _ytdl = new YoutubeDL();
         private OptionSet _cacheOptions;
@@ -470,14 +471,37 @@ namespace musdownl
             _lblStatus.AutoSize = true;
             _lblStatus.Margin = new Padding(0, 0, 0, 6);
 
-            // --- лог ---
+            // --- лог и статусы: индикатор слева, консоль справа ---
             _txtLog.Dock = DockStyle.Fill;
             _txtLog.Multiline = true;
             _txtLog.ReadOnly = true;
             _txtLog.ScrollBars = ScrollBars.Vertical;
             _txtLog.BackColor = Color.White;
             _txtLog.Font = new Font("Consolas", 9F);
-            _txtLog.Margin = new Padding(0, 0, 0, 6);
+            _txtLog.Margin = new Padding(0);
+
+            _statusList.Dock = DockStyle.Fill;
+            _statusList.Margin = new Padding(0);
+
+            // SplitContainer даёт пользователю возможность менять ширину панелей.
+            var split = new SplitContainer
+            {
+                Dock = DockStyle.Fill,
+                Orientation = Orientation.Vertical,
+                // Фиксированная ширина индикатора: он узкий по своей природе.
+                FixedPanel = FixedPanel.Panel1,
+                SplitterWidth = 6,
+                Margin = new Padding(0, 0, 0, 6)
+            };
+
+            // Панель 1 — статусы, панель 2 — лог.
+            split.Panel1.Controls.Add(_statusList);
+            split.Panel2.Controls.Add(_txtLog);
+
+            // Panel1MinSize/Panel2MinSize нельзя задавать здесь: SplitContainer ещё
+            // не имеет ширины (она появится при раскладке), и WinForms бросает
+            // InvalidOperationException прямо в конструкторе формы. Ставим их
+            // в том же отложенном обработчике, что и SplitterDistance.
 
             // --- подсказка ---
             var hint = new Label
@@ -492,14 +516,58 @@ namespace musdownl
             root.Controls.Add(buttonPanel, 0, 1);
             root.Controls.Add(_progress, 0, 2);
             root.Controls.Add(_lblStatus, 0, 3);
-            root.Controls.Add(_txtLog, 0, 4);
+            root.Controls.Add(split, 0, 4);
             root.Controls.Add(hint, 0, 5);
 
             Controls.Add(root);
 
+            // SplitterDistance задаётся только после получения реальной ширины,
+            // иначе WinForms бросает InvalidOperationException на маленькой форме.
+            split.HandleCreated += (s, e) => SetSplitterDistance(split, 230);
+            Load += (s, e) => SetSplitterDistance(split, 230);
+
             // Подписываемся в конце: обработчик платформы трогает поля режима и формата,
             // а они создаются ниже по коду.
             _cmbPlatform.SelectedIndexChanged += CmbPlatform_SelectedIndexChanged;
+        }
+
+        /// <summary>
+        /// Безопасно задаёт минимальные размеры панелей и ширину панели статусов:
+        /// SplitContainer нельзя настраивать до того, как контейнер получил размеры.
+        /// </summary>
+        private static void SetSplitterDistance(SplitContainer split, int distance)
+        {
+            try
+            {
+                if (split.Width <= 0)
+                    return;
+
+                // Сначала минимумы — они влияют на допустимый SplitterDistance.
+                int panel1Min = 120;
+                int panel2Min = 200;
+                if (split.Width - panel1Min - split.SplitterWidth < panel2Min)
+                    return;
+
+                if (split.Panel1MinSize != panel1Min)
+                    split.Panel1MinSize = panel1Min;
+                if (split.Panel2MinSize != panel2Min)
+                    split.Panel2MinSize = panel2Min;
+
+                int max = split.Width - split.Panel2MinSize - split.SplitterWidth;
+                if (max <= split.Panel1MinSize)
+                    return;
+
+                int value = Math.Min(Math.Max(distance, split.Panel1MinSize), max);
+                if (split.SplitterDistance != value)
+                    split.SplitterDistance = value;
+            }
+            catch (InvalidOperationException)
+            {
+                // Форма ещё не показана — попробуем на следующем событии.
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+            }
         }
 
         private async void MainForm_Load(object sender, EventArgs e)
@@ -623,10 +691,14 @@ namespace musdownl
                 : new YoutubeVideoDownloader(_ytdl, SelectedMaxHeight(), singleOptions);
 
             var playlistDownloader = new YoutubePlaylistDownloader(
-                _ytdl, TempDir, FilesDir, audioMode, SelectedMaxHeight(), SelectedAudioFormat(), _cacheOptions);
+                _ytdl, TempDir, FilesDir, audioMode, SelectedMaxHeight(), SelectedAudioFormat(),
+                _cacheOptions, _statusList);
 
             _cts = new CancellationTokenSource();
             bool success = false;
+
+            // Строка статуса для одиночного файла: заводим сразу, чтобы было видно процесс.
+            int statusId = 0;
 
             try
             {
@@ -663,10 +735,16 @@ namespace musdownl
                     return success;
                 }
 
+                // Ссылка одиночная — заводим для неё строку статуса.
+                statusId = _statusList.Add("Скачивание...");
+
                 DownloadedVideo video = await downloader.DownloadAsync(url, _cts.Token, progress, output);
 
                 _lastVideo = video;
                 success = true;
+
+                _statusList.Success(statusId, video.Title);
+                statusId = 0;
 
                 Log("Скачано: " + video.FilePath);
                 SetStatus("Видео получено: " + video.Title);
@@ -675,11 +753,15 @@ namespace musdownl
             catch (OperationCanceledException)
             {
                 SetStatus("Отменено.");
+                if (statusId != 0)
+                    _statusList.Fail(statusId, null, "отменено");
             }
             catch (Exception ex)
             {
                 Log("ОШИБКА: " + ex.Message);
                 SetStatus("Ошибка скачивания.");
+                if (statusId != 0)
+                    _statusList.Fail(statusId, null, "ошибка");
             }
             finally
             {
@@ -700,6 +782,7 @@ namespace musdownl
         {
             _cts = new CancellationTokenSource();
             bool success = false;
+            int statusId = 0;
 
             try
             {
@@ -716,7 +799,7 @@ namespace musdownl
                 });
 
                 var downloader = new SoundCloudAudioDownloader(
-                    TempDir, SelectedAudioFormat(), _ytdl.FFmpegPath, Log);
+                    TempDir, SelectedAudioFormat(), _ytdl.FFmpegPath, Log, _statusList);
 
                 // Плейлисты/альбомы SoundCloud живут по адресу /user/sets/name.
                 if (PlaylistSupport.LooksLikePlaylist(url))
@@ -744,10 +827,16 @@ namespace musdownl
                     return true;
                 }
 
+                // Одиночный трек — своя строка статуса.
+                statusId = _statusList.Add("Скачивание...");
+
                 DownloadedVideo video = await downloader.DownloadAsync(url, _cts.Token, progress, output);
 
                 _lastVideo = video;
                 success = true;
+
+                _statusList.Success(statusId, video.Title);
+                statusId = 0;
 
                 Log("Скачано: " + video.FilePath);
                 SetStatus("Аудио получено: " + video.Title);
@@ -756,11 +845,15 @@ namespace musdownl
             catch (OperationCanceledException)
             {
                 SetStatus("Отменено.");
+                if (statusId != 0)
+                    _statusList.Fail(statusId, null, "отменено");
             }
             catch (Exception ex)
             {
                 Log("ОШИБКА: " + ex.Message);
                 SetStatus("Ошибка скачивания.");
+                if (statusId != 0)
+                    _statusList.Fail(statusId, null, "ошибка");
             }
             finally
             {

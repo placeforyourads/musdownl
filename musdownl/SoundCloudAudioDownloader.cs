@@ -32,6 +32,7 @@ namespace musdownl
         private readonly AudioConversionFormat _format;
         private readonly string _ffmpegPath;
         private readonly Action<string> _log;
+        private readonly IDownloadStatus _status;
 
         /// <summary>
         /// Один клиент на процесс: <see cref="SoundCloudClient.InitializeAsync"/> делает
@@ -43,11 +44,13 @@ namespace musdownl
         /// <param name="format">Желаемый формат результата (нужен ffmpeg для конвертации).</param>
         /// <param name="ffmpegPath">Путь к ffmpeg; может быть null — тогда формат остаётся исходным.</param>
         /// <param name="log">Необязательный приёмник сообщений.</param>
+        /// <param name="status">Необязательный приёмник статусов файлов.</param>
         public SoundCloudAudioDownloader(
             string tempDir,
             AudioConversionFormat format = AudioConversionFormat.Mp3,
             string ffmpegPath = null,
-            Action<string> log = null)
+            Action<string> log = null,
+            IDownloadStatus status = null)
         {
             if (string.IsNullOrWhiteSpace(tempDir))
                 throw new ArgumentException("Не указана временная папка.", nameof(tempDir));
@@ -56,6 +59,7 @@ namespace musdownl
             _format = format;
             _ffmpegPath = ffmpegPath;
             _log = log;
+            _status = status;
             _client = GetClient();
         }
 
@@ -244,6 +248,7 @@ namespace musdownl
             int total = 0;
             int number = 0;
             bool coverLimitReported = false;
+            int currentStatusId = 0;
 
             await foreach (Track track in _client.Playlists.GetTracksAsync(url, ct))
             {
@@ -271,6 +276,13 @@ namespace musdownl
                 {
                     SetProgress(progress, total, title);
 
+                    // Статус создаём до скачивания: строка сразу видна как «в процессе».
+                    currentStatusId = _status != null
+                        ? _status.Add(string.IsNullOrWhiteSpace(track.Title)
+                            ? "Трек " + number
+                            : track.Title)
+                        : 0;
+
                     // В плейлисте трек должен попасть в папку плейлиста, а не в temp.
                     DownloadedVideo trackFile = await DownloadTrackAsync(
                         track,
@@ -283,6 +295,10 @@ namespace musdownl
                     // Теги уже записаны во временном файле — в папку переносим готовый.
                     string moved = MoveToFolder(trackFile.FilePath, folder, track.Title);
                     tracks.Add(new DownloadedVideo(moved, trackFile.Metadata));
+
+                    if (_status != null)
+                        _status.Success(currentStatusId, track.Title);
+                    currentStatusId = 0;
                 }
                 catch (OperationCanceledException)
                 {
@@ -291,6 +307,10 @@ namespace musdownl
                 catch (Exception ex)
                 {
                     Report(output, "Пропущен трек «" + (track.Title ?? "?") + "»: " + ex.Message);
+
+                    if (_status != null)
+                        _status.Fail(currentStatusId, track.Title, "не скачано");
+                    currentStatusId = 0;
                 }
             }
 

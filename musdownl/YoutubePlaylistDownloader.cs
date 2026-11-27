@@ -110,6 +110,7 @@ namespace musdownl
         private readonly bool _audioMode;
         private readonly int _maxHeight;
         private readonly AudioConversionFormat _audioFormat;
+        private readonly IDownloadStatus _status;
 
         public YoutubePlaylistDownloader(
             YoutubeDL ytdl,
@@ -118,7 +119,8 @@ namespace musdownl
             bool audioMode,
             int maxHeight = 0,
             AudioConversionFormat audioFormat = AudioConversionFormat.Mp3,
-            OptionSet options = null)
+            OptionSet options = null,
+            IDownloadStatus status = null)
         {
             if (ytdl == null)
                 throw new ArgumentNullException(nameof(ytdl));
@@ -134,6 +136,7 @@ namespace musdownl
             _maxHeight = maxHeight > 0 ? maxHeight : 0;
             _audioFormat = audioFormat;
             _options = options;
+            _status = status;
         }
 
         /// <summary>
@@ -206,6 +209,17 @@ namespace musdownl
             Report(output, "Папка: " + folder);
             Report(output, PlaylistLimits.Describe());
 
+            // Сразу показываем все треки как «в процессе»: yt-dlp качает их пачкой,
+            // а по завершении перекрасим каждый в успех или неудачу.
+            var statusIds = new int[entries.Length];
+            for (int i = 0; i < entries.Length; i++)
+            {
+                string entryTitle = entries[i] != null && !string.IsNullOrWhiteSpace(entries[i].Title)
+                    ? entries[i].Title
+                    : "Трек " + (i + 1);
+                statusIds[i] = _status != null ? _status.Add(entryTitle) : 0;
+            }
+
             // Плейлист скачивается в свою папку; одиночные файлы остаются во временной.
             string previousFolder = _ytdl.OutputFolder;
             string[] files;
@@ -263,6 +277,8 @@ namespace musdownl
 
             var tracks = new List<DownloadedVideo>();
             var limitWarningShown = false;
+            // Отмечаем, чьи статусы уже перекрашены: остальные по завершении — неудачи.
+            var reported = new bool[entries.Length];
 
             for (int i = 0; i < files.Length; i++)
             {
@@ -290,6 +306,25 @@ namespace musdownl
 
                     await ApplyTagsAsync(track, entry, i + 1, withCover, ct, output);
                 }
+
+                // Трек реально лежит на диске — он успешен.
+                int statusIndex = entry != null ? Array.IndexOf(entries, entry) : -1;
+                if (statusIndex < 0)
+                    statusIndex = i < entries.Length ? i : -1;
+
+                if (statusIndex >= 0 && statusIndex < statusIds.Length)
+                {
+                    reported[statusIndex] = true;
+                    if (_status != null)
+                        _status.Success(statusIds[statusIndex], track.Title);
+                }
+            }
+
+            // Всё, что yt-dlp не отдал (или отдал битым путём), считаем неудачным.
+            for (int i = 0; i < statusIds.Length; i++)
+            {
+                if (!reported[i] && _status != null)
+                    _status.Fail(statusIds[i], null, "не скачано");
             }
 
             int failed = Math.Max(0, total - tracks.Count);
