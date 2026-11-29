@@ -89,8 +89,17 @@ namespace musdownl
             if (path.IndexOf("/playlist", StringComparison.OrdinalIgnoreCase) >= 0)
                 return true;
 
+            // YouTube Music: альбомы и EP живут по адресу /playlist?list=..., но
+            // ссылку иногда дают и как browse/MPRE... — считаем их плейлистами.
+            if (path.IndexOf("/browse/", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+
             // SoundCloud: плейлисты живут по адресу /user/sets/name.
             if (path.IndexOf("/sets/", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+
+            // music.youtube.com отдаёт альбомы по /playlist с параметром list=.
+            if (string.Equals(uri.Host, "music.youtube.com", StringComparison.OrdinalIgnoreCase))
                 return true;
 
             return false;
@@ -267,8 +276,35 @@ namespace musdownl
                         overrideOptions: playlistOptions);
                 }
 
-                Utils.EnsureSuccess(result);
-                files = result.Data ?? new string[0];
+                // С IgnoreErrors yt-dlp возвращает ненулевой код, если хоть один трек
+                // не скачался (в альбомах/EP часто есть недоступные). Раньше здесь
+                // падал EnsureSuccess — и уже скачанные треки терялись вместе с ошибкой.
+                files = result != null ? (result.Data ?? new string[0]) : new string[0];
+
+                if (result == null || !result.Success)
+                {
+                    // Что реально легло на диск — важнее кода возврата.
+                    string[] onDisk = ListFiles(folder);
+
+                    if (onDisk.Length == 0)
+                    {
+                        if (result == null)
+                            throw new InvalidOperationException("yt-dlp не вернул результат скачивания плейлиста.");
+
+                        Utils.EnsureSuccess(result);   // бросит с внятным текстом
+                        throw new InvalidOperationException("yt-dlp не скачал ни одного трека.");
+                    }
+
+                    if (files.Length == 0)
+                    {
+                        Report(output, "yt-dlp сообщил об ошибке, но файлы на диске есть — беру их.");
+                        files = onDisk;
+                    }
+                    else
+                    {
+                        Report(output, "Часть треков не скачалась (так бывает в альбомах/EP).");
+                    }
+                }
             }
             finally
             {
@@ -279,6 +315,28 @@ namespace musdownl
             var limitWarningShown = false;
             // Отмечаем, чьи статусы уже перекрашены: остальные по завершении — неудачи.
             var reported = new bool[entries.Length];
+
+            // Пути из stdout могли прийти в неверной кодировке (Python на русской Windows).
+            // В этом случае файлы на диске правильные — берём список прямо из папки.
+            bool pathsBroken = false;
+            foreach (string reportedPath in files)
+            {
+                if (!string.IsNullOrWhiteSpace(reportedPath) && !File.Exists(reportedPath))
+                {
+                    pathsBroken = true;
+                    break;
+                }
+            }
+
+            if (pathsBroken)
+            {
+                string[] onDisk = ListFiles(folder);
+                if (onDisk.Length > 0)
+                {
+                    Report(output, "Пути из yt-dlp были искажены — беру файлы из папки.");
+                    files = onDisk;
+                }
+            }
 
             for (int i = 0; i < files.Length; i++)
             {
@@ -391,6 +449,43 @@ namespace musdownl
 
             string query = uri.Query ?? string.Empty;
             return query.IndexOf("list=", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>
+        /// Перечисляет готовые медиафайлы в папке плейлиста. Нужно, когда yt-dlp
+        /// вернул ошибку или испорченные кодировкой пути: на диске файлы всё равно есть.
+        /// </summary>
+        private static string[] ListFiles(string folder)
+        {
+            try
+            {
+                if (!Directory.Exists(folder))
+                    return new string[0];
+
+                var known = new[]
+                {
+                    ".mp4", ".mkv", ".webm", ".flv", ".avi", ".mov",
+                    ".mp3", ".m4a", ".wav", ".flac", ".aac", ".opus", ".ogg"
+                };
+
+                var files = new List<string>();
+                foreach (string path in Directory.GetFiles(folder))
+                {
+                    if (path.EndsWith(".part", StringComparison.OrdinalIgnoreCase) ||
+                        path.EndsWith(".ytdl", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (known.Contains(Path.GetExtension(path).ToLowerInvariant()))
+                        files.Add(path);
+                }
+
+                files.Sort(StringComparer.OrdinalIgnoreCase);
+                return files.ToArray();
+            }
+            catch
+            {
+                return new string[0];
+            }
         }
 
         /// <summary>

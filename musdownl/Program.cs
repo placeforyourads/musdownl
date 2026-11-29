@@ -218,6 +218,40 @@ namespace musdownl
         }
 
         /// <summary>
+        /// Переносит файл в указанную папку (имя не меняется, конфликты нумеруются)
+        /// и обновляет <see cref="FilePath"/>. Возвращает этот же объект.
+        /// </summary>
+        public DownloadedVideo MoveTo(string folder)
+        {
+            if (string.IsNullOrWhiteSpace(folder))
+                throw new ArgumentException("Не указана папка для сохранения.", nameof(folder));
+
+            Directory.CreateDirectory(folder);
+
+            string targetDir = Path.GetFullPath(folder);
+            string currentDir = Path.GetDirectoryName(Path.GetFullPath(FilePath));
+
+            if (string.Equals(currentDir, targetDir, StringComparison.OrdinalIgnoreCase))
+                return this;
+
+            string target = BuildTargetPath(targetDir);
+
+            try
+            {
+                File.Move(FilePath, target);
+            }
+            catch (IOException)
+            {
+                // Разные тома — перенос невозможен, копируем и удаляем исходник.
+                File.Copy(FilePath, target, false);
+                try { File.Delete(FilePath); } catch { }
+            }
+
+            FilePath = target;
+            return this;
+        }
+
+        /// <summary>
         /// Копирует файл в указанную папку.
         /// Для аудио дополнительно прописывает теги через <see cref="AudioTags"/>.
         /// </summary>
@@ -720,13 +754,38 @@ namespace musdownl
                 DownloadedPlaylist playlist = null;
                 if (PlaylistSupport.LooksLikePlaylist(url))
                 {
+                    // Строка статуса и для плейлиста: если разбор ссылки упадёт
+                    // (альбом/EP, удалённый список), ошибка должна быть видна в списке.
+                    statusId = _statusList.Add("Плейлист: получение списка...");
+
                     playlist = await playlistDownloader.TryDownloadAsync(url, _cts.Token, progress, output);
+
+                    if (playlist == null)
+                    {
+                        // Это всё-таки одиночное видео — пробную строку убираем.
+                        _statusList.Remove(statusId);
+                        statusId = 0;
+                    }
                 }
 
                 if (playlist != null)
                 {
                     success = playlist.Tracks.Count > 0;
                     _lastVideo = playlist.Tracks.Count > 0 ? playlist.Tracks[playlist.Tracks.Count - 1] : null;
+
+                    if (!success)
+                    {
+                        // Список разобрался, но ни один трек не скачался.
+                        _statusList.Fail(statusId, playlist.Title, "не скачано");
+                        statusId = 0;
+                        Log("ОШИБКА: в плейлисте не удалось скачать ни одного трека.");
+                        SetStatus("Плейлист пуст или недоступен.");
+                        _progress.Value = 0;
+                        return false;
+                    }
+
+                    _statusList.Success(statusId, playlist.Title);
+                    statusId = 0;
 
                     Log(string.Format("Готово: {0} из {1} треков в {2}",
                         playlist.Tracks.Count, playlist.TotalEntries, playlist.FolderPath));
@@ -739,6 +798,9 @@ namespace musdownl
                 statusId = _statusList.Add("Скачивание...");
 
                 DownloadedVideo video = await downloader.DownloadAsync(url, _cts.Token, progress, output);
+
+                // Одиночный файл тоже кладём в files — туда же, куда и плейлисты.
+                video.MoveTo(FilesDir);
 
                 _lastVideo = video;
                 success = true;
@@ -799,12 +861,15 @@ namespace musdownl
                 });
 
                 var downloader = new SoundCloudAudioDownloader(
-                    TempDir, SelectedAudioFormat(), _ytdl.FFmpegPath, Log, _statusList);
+                    TempDir, SelectedAudioFormat(), _ytdl.FFmpegPath, Log, _statusList, FilesDir);
 
                 // Плейлисты/альбомы SoundCloud живут по адресу /user/sets/name.
                 if (PlaylistSupport.LooksLikePlaylist(url))
                 {
                     Log("Ссылка похожа на плейлист — качаю все треки в отдельную папку.");
+
+                    // Строка статуса на случай, если разбор ссылки упадёт.
+                    statusId = _statusList.Add("Плейлист: получение списка...");
 
                     DownloadedPlaylist playlist = await downloader.DownloadPlaylistAsync(
                         url, FilesDir, _cts.Token, progress, output);
@@ -814,10 +879,15 @@ namespace musdownl
 
                     if (!success)
                     {
+                        _statusList.Fail(statusId, playlist != null ? playlist.Title : null, "не скачано");
+                        statusId = 0;
                         Log("ОШИБКА: в плейлисте не удалось скачать ни одного трека.");
                         SetStatus("Плейлист SoundCloud пуст или недоступен.");
                         return false;
                     }
+
+                    _statusList.Success(statusId, playlist.Title);
+                    statusId = 0;
 
                     Log(string.Format("Готово: {0} из {1} треков в {2}",
                         playlist.Tracks.Count, playlist.TotalEntries, playlist.FolderPath));

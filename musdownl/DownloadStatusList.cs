@@ -33,6 +33,12 @@ namespace musdownl
 
         /// <summary>Помечает файл неудачным. <paramref name="reason"/> — короткая причина.</summary>
         void Fail(int id, string title = null, string reason = null);
+
+        /// <summary>
+        /// Убирает строку из списка. Нужно для пробных записей, которые
+        /// оказались не нужны (например, ссылка не была плейлистом).
+        /// </summary>
+        void Remove(int id);
     }
 
     /// <summary>
@@ -138,6 +144,21 @@ namespace musdownl
         public void Fail(int id, string title = null, string reason = null)
         {
             Update(id, TrackState.Failed, title, reason);
+        }
+
+        public void Remove(int id)
+        {
+            OnUi(() =>
+            {
+                int index = _entries.FindIndex(e => e.Id == id);
+                if (index < 0)
+                    return 0;
+
+                _entries.RemoveAt(index);
+                _list.Items.RemoveAt(index);
+                _list.Invalidate();
+                return 0;
+            });
         }
 
         /// <summary>Очищает список (например, перед новым плейлистом).</summary>

@@ -29,6 +29,7 @@ namespace musdownl
         private static Task _sharedInit;
 
         private readonly string _tempDir;
+        private readonly string _filesDir;
         private readonly AudioConversionFormat _format;
         private readonly string _ffmpegPath;
         private readonly Action<string> _log;
@@ -45,17 +46,20 @@ namespace musdownl
         /// <param name="ffmpegPath">Путь к ffmpeg; может быть null — тогда формат остаётся исходным.</param>
         /// <param name="log">Необязательный приёмник сообщений.</param>
         /// <param name="status">Необязательный приёмник статусов файлов.</param>
+        /// <param name="filesDir">Папка для готовых файлов. Если не задана — остаётся <paramref name="tempDir"/>.</param>
         public SoundCloudAudioDownloader(
             string tempDir,
             AudioConversionFormat format = AudioConversionFormat.Mp3,
             string ffmpegPath = null,
             Action<string> log = null,
-            IDownloadStatus status = null)
+            IDownloadStatus status = null,
+            string filesDir = null)
         {
             if (string.IsNullOrWhiteSpace(tempDir))
                 throw new ArgumentException("Не указана временная папка.", nameof(tempDir));
 
             _tempDir = tempDir;
+            _filesDir = string.IsNullOrWhiteSpace(filesDir) ? tempDir : filesDir;
             _format = format;
             _ffmpegPath = ffmpegPath;
             _log = log;
@@ -207,6 +211,15 @@ namespace musdownl
 
             // Имя временного файла содержало id трека — убираем его у готового файла.
             filePath = NormalizeFileName(filePath, title);
+
+            // Одиночный трек (number == 0) кладём в files, а не оставляем в temp:
+            // иначе путь сохранения зависел бы от того, плейлист это или нет.
+            // Трек из плейлиста сюда не попадает — его перенесёт DownloadPlaylistAsync.
+            if (number <= 0 && !string.Equals(Path.GetDirectoryName(filePath), _filesDir,
+                                               StringComparison.OrdinalIgnoreCase))
+            {
+                filePath = MoveToFolder(filePath, _filesDir, title);
+            }
 
             await ApplyTagsAsync(track, filePath, imageUrl, number, output, ct);
 
