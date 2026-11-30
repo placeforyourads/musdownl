@@ -67,6 +67,13 @@ namespace musdownl
             _client = GetClient();
         }
 
+        /// <summary>
+        /// Название последнего трека/плейлиста, известное загрузчику. Заполняется сразу
+        /// после получения метаданных, чтобы при ошибке в списке статусов было видно
+        /// название, а не заглушка «Скачивание...».
+        /// </summary>
+        public string LastTitle { get; private set; }
+
         /// <summary>Общий инициализированный клиент SoundCloud.</summary>
         private static SoundCloudClient GetClient()
         {
@@ -131,6 +138,8 @@ namespace musdownl
             if (track == null)
                 throw new InvalidOperationException("SoundCloud не вернул метаданные трека.");
 
+            LastTitle = string.IsNullOrWhiteSpace(track.Title) ? null : track.Title.Trim();
+
             return await DownloadTrackAsync(
                 track, imageUrl: null, number: 0, progress: progress, output: output, ct: ct);
         }
@@ -149,6 +158,7 @@ namespace musdownl
             CancellationToken ct)
         {
             string title = string.IsNullOrWhiteSpace(track.Title) ? "SoundCloud track" : track.Title.Trim();
+            LastTitle = string.IsNullOrWhiteSpace(track.Title) ? null : title;
 
             // Треки, полученные пачкой из плейлиста, иногда приходят без transcoding'ов —
             // тогда дозапрашиваем полный трек по его постоянной ссылке.
@@ -251,6 +261,7 @@ namespace musdownl
                 throw new InvalidOperationException("SoundCloud не вернул метаданные плейлиста.");
 
             string title = string.IsNullOrWhiteSpace(playlist.Title) ? "Playlist" : playlist.Title.Trim();
+            LastTitle = string.IsNullOrWhiteSpace(playlist.Title) ? null : title;
             string folder = CreateFolder(filesDir, title);
             string playlistCover = playlist.ArtworkUrl != null ? playlist.ArtworkUrl.ToString() : null;
 

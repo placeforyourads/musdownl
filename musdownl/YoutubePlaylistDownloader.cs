@@ -121,6 +121,12 @@ namespace musdownl
         private readonly AudioConversionFormat _audioFormat;
         private readonly IDownloadStatus _status;
 
+        /// <summary>
+        /// Название плейлиста, если оно уже известно. Нужно, чтобы при ошибке
+        /// в списке статусов оставалось осмысленное название, а не заглушка.
+        /// </summary>
+        public string LastTitle { get; private set; }
+
         public YoutubePlaylistDownloader(
             YoutubeDL ytdl,
             string tempDir,
@@ -200,6 +206,8 @@ namespace musdownl
             string title = string.IsNullOrWhiteSpace(data.Title)
                 ? "Плейлист"
                 : data.Title.Trim();
+
+            LastTitle = title;
 
             int total = entries.Length;
             bool truncated = total > PlaylistLimits.MaxTracks;
@@ -381,8 +389,16 @@ namespace musdownl
             // Всё, что yt-dlp не отдал (или отдал битым путём), считаем неудачным.
             for (int i = 0; i < statusIds.Length; i++)
             {
-                if (!reported[i] && _status != null)
-                    _status.Fail(statusIds[i], null, "не скачано");
+                if (reported[i] || _status == null)
+                    continue;
+
+                // Передаём название трека явно: при недоступном видео в списке
+                // должна остаться его подпись, а не общая заглушка.
+                string trackTitle = entries[i] != null && !string.IsNullOrWhiteSpace(entries[i].Title)
+                    ? entries[i].Title
+                    : "Трек " + (i + 1);
+
+                _status.Fail(statusIds[i], trackTitle, "не скачано");
             }
 
             int failed = Math.Max(0, total - tracks.Count);
@@ -393,6 +409,39 @@ namespace musdownl
                 Report(output, "Внимание: плейлист обрезан по лимиту " + PlaylistLimits.MaxTracks + " треков.");
 
             return new DownloadedPlaylist(folder, title, tracks, total, failed);
+        }
+
+        /// <summary>
+        /// Пытается узнать название трека по ссылке, даже если развернуть плейлист
+        /// не удалось (недоступный ролик, удалённый список). Нужно только для
+        /// подписи в списке статусов, поэтому любые ошибки глотаются.
+        /// </summary>
+        public async Task<string> TryGetSingleTitleAsync(string url, CancellationToken ct)
+        {
+            try
+            {
+                var options = new OptionSet { NoPlaylist = true };
+
+                if (_options != null && !string.IsNullOrWhiteSpace(_options.CacheDir))
+                    options.CacheDir = _options.CacheDir;
+
+                var fetch = await _ytdl.RunVideoDataFetch(
+                    url, ct: ct, flat: true, overrideOptions: options);
+
+                if (fetch != null && fetch.Success && fetch.Data != null
+                    && !string.IsNullOrWhiteSpace(fetch.Data.Title))
+                {
+                    return fetch.Data.Title.Trim();
+                }
+            }
+            catch (Exception)
+            {
+                // Название — не повод показывать пользователю ещё одну ошибку.
+            }
+
+            // yt-dlp не смог (недоступный/удалённый ролик) — спрашиваем сам YouTube.
+            // Это отдельный канал, он часто знает название даже для таких видео.
+            return await VideoTitleResolver.TryResolveAsync(url, ct);
         }
 
         private async Task ApplyTagsAsync(

@@ -18,6 +18,9 @@ namespace musdownl
         private readonly string _tempDir;
         private readonly AudioConversionFormat _format;
 
+        /// <summary>Название ролика, полученное вместе с метаданными (может быть null).</summary>
+        public string LastTitle { get; private set; }
+
         /// <param name="ytdl">Экземпляр YoutubeDL с настроенными путями.</param>
         /// <param name="tempDir">Папка для временных файлов (обложка).</param>
         /// <param name="format">Формат конвертации: Mp3, M4a, Wav, Flac.</param>
@@ -64,6 +67,12 @@ namespace musdownl
                 throw new ArgumentException("Не указана ссылка.", nameof(url));
 
             VideoData metadata = await MediaMetadata.FetchAsync(_ytdl, url, ct, _options);
+
+            // Запоминаем название сразу: если скачивание упадёт, статус покажет его,
+            // а не общую заглушку.
+            LastTitle = metadata != null && !string.IsNullOrWhiteSpace(metadata.Title)
+                ? metadata.Title
+                : null;
 
             RunResult<string> result = await _ytdl.RunAudioDownload(
                 url,

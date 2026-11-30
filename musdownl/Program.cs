@@ -361,6 +361,13 @@ namespace musdownl
         private OptionSet _cacheOptions;
         private CancellationTokenSource _cts;
         private DownloadedVideo _lastVideo;
+
+        /// <summary>
+        /// Название файла, который качается сейчас: из метаданных загрузчика,
+        /// из прогресса yt-dlp или из названия плейлиста. Нужно, чтобы при ошибке
+        /// в списке статусов было видно название, а не заглушка «Скачивание...».
+        /// </summary>
+        private string _currentTitle;
         private bool _busy;
 
         public MainForm()
@@ -704,6 +711,9 @@ namespace musdownl
             if (url == null)
                 return false;
 
+            // Название нового файла ещё неизвестно — не тащим его с прошлой загрузки.
+            _currentTitle = null;
+
             if (IsSoundCloud())
                 return await DownloadSoundCloudAsync(url);
 
@@ -758,7 +768,28 @@ namespace musdownl
                     // (альбом/EP, удалённый список), ошибка должна быть видна в списке.
                     statusId = _statusList.Add("Плейлист: получение списка...");
 
-                    playlist = await playlistDownloader.TryDownloadAsync(url, _cts.Token, progress, output);
+                    try
+                    {
+                        playlist = await playlistDownloader.TryDownloadAsync(url, _cts.Token, progress, output);
+                    }
+                    catch (Exception) when (statusId != 0)
+                    {
+                        // Заглушку меняем на понятное название: трек из прогресса,
+                        // иначе название плейлиста, иначе хотя бы сама ссылка.
+                        string known = !string.IsNullOrWhiteSpace(_currentTitle)
+                            ? _currentTitle
+                            : playlistDownloader.LastTitle;
+
+                        if (string.IsNullOrWhiteSpace(known) && !_cts.IsCancellationRequested)
+                            known = await playlistDownloader.TryGetSingleTitleAsync(url, _cts.Token);
+
+                        if (string.IsNullOrWhiteSpace(known))
+                            known = ShortLabel(url);
+
+                        _statusList.Fail(statusId, known, "не скачано");
+                        statusId = 0;
+                        throw;
+                    }
 
                     if (playlist == null)
                     {
@@ -797,33 +828,69 @@ namespace musdownl
                 // Ссылка одиночная — заводим для неё строку статуса.
                 statusId = _statusList.Add("Скачивание...");
 
-                DownloadedVideo video = await downloader.DownloadAsync(url, _cts.Token, progress, output);
+                try
+                {
+                    DownloadedVideo video = await downloader.DownloadAsync(url, _cts.Token, progress, output);
 
-                // Одиночный файл тоже кладём в files — туда же, куда и плейлисты.
-                video.MoveTo(FilesDir);
+                    // Одиночный файл тоже кладём в files — туда же, куда и плейлисты.
+                    video.MoveTo(FilesDir);
 
-                _lastVideo = video;
-                success = true;
+                    _lastVideo = video;
+                    success = true;
 
-                _statusList.Success(statusId, video.Title);
-                statusId = 0;
+                    _statusList.Success(statusId, video.Title);
+                    statusId = 0;
 
-                Log("Скачано: " + video.FilePath);
-                SetStatus("Видео получено: " + video.Title);
-                _progress.Value = 0;
+                    Log("Скачано: " + video.FilePath);
+                    SetStatus("Видео получено: " + video.Title);
+                    _progress.Value = 0;
+                }
+                catch (OperationCanceledException) when (statusId != 0)
+                {
+                    // Отмена — не ошибка: помечаем отдельно и пропускаем наверх,
+                    // чтобы внешний обработчик поставил статус «Отменено».
+                    _statusList.Fail(statusId, downloader.LastTitle ?? _currentTitle, "отменено");
+                    statusId = 0;
+                    throw;
+                }
+                catch (Exception) when (statusId != 0)
+                {
+                    // Название знает загрузчик (метаданные) или прогресс yt-dlp.
+                    // Без этого в списке осталась бы заглушка «Скачивание...».
+                    string known = !string.IsNullOrWhiteSpace(downloader.LastTitle)
+                        ? downloader.LastTitle
+                        : _currentTitle;
+
+                    if (string.IsNullOrWhiteSpace(known) && !_cts.IsCancellationRequested)
+                        known = await VideoTitleResolver.TryResolveAsync(url, _cts.Token);
+
+                    if (string.IsNullOrWhiteSpace(known))
+                        known = ShortLabel(url);
+
+                    _statusList.Fail(statusId, known, "ошибка");
+                    statusId = 0;
+
+                    throw;
+                }
             }
             catch (OperationCanceledException)
             {
                 SetStatus("Отменено.");
                 if (statusId != 0)
-                    _statusList.Fail(statusId, null, "отменено");
+                {
+                    _statusList.Fail(statusId, _currentTitle, "отменено");
+                    statusId = 0;
+                }
             }
             catch (Exception ex)
             {
                 Log("ОШИБКА: " + ex.Message);
                 SetStatus("Ошибка скачивания.");
                 if (statusId != 0)
-                    _statusList.Fail(statusId, null, "ошибка");
+                {
+                    _statusList.Fail(statusId, _currentTitle, "ошибка");
+                    statusId = 0;
+                }
             }
             finally
             {
@@ -846,6 +913,9 @@ namespace musdownl
             bool success = false;
             int statusId = 0;
 
+            // Объявлен снаружи try: в catch нужно спросить у него известное название.
+            SoundCloudAudioDownloader downloader = null;
+
             try
             {
                 SetBusy(true, "SoundCloud: получение информации...");
@@ -860,7 +930,7 @@ namespace musdownl
                         Log(line);
                 });
 
-                var downloader = new SoundCloudAudioDownloader(
+                downloader = new SoundCloudAudioDownloader(
                     TempDir, SelectedAudioFormat(), _ytdl.FFmpegPath, Log, _statusList, FilesDir);
 
                 // Плейлисты/альбомы SoundCloud живут по адресу /user/sets/name.
@@ -871,15 +941,40 @@ namespace musdownl
                     // Строка статуса на случай, если разбор ссылки упадёт.
                     statusId = _statusList.Add("Плейлист: получение списка...");
 
-                    DownloadedPlaylist playlist = await downloader.DownloadPlaylistAsync(
-                        url, FilesDir, _cts.Token, progress, output);
+                    DownloadedPlaylist playlist;
+                    try
+                    {
+                        playlist = await downloader.DownloadPlaylistAsync(
+                            url, FilesDir, _cts.Token, progress, output);
+                    }
+                    catch (Exception) when (statusId != 0)
+                    {
+                        // Название плейлиста берём у загрузчика, иначе осталась бы заглушка.
+                        string known = !string.IsNullOrWhiteSpace(downloader.LastTitle)
+                            ? downloader.LastTitle
+                            : _currentTitle;
+
+                        if (string.IsNullOrWhiteSpace(known) && !_cts.IsCancellationRequested)
+                            known = await VideoTitleResolver.TryResolveAsync(url, _cts.Token);
+
+                        if (string.IsNullOrWhiteSpace(known))
+                            known = ShortLabel(url);
+
+                        _statusList.Fail(statusId, known, "не скачано");
+                        statusId = 0;
+                        throw;
+                    }
 
                     success = playlist != null && playlist.Tracks.Count > 0;
                     _lastVideo = success ? playlist.Tracks[playlist.Tracks.Count - 1] : null;
 
                     if (!success)
                     {
-                        _statusList.Fail(statusId, playlist != null ? playlist.Title : null, "не скачано");
+                        _statusList.Fail(statusId,
+                            playlist != null ? playlist.Title
+                                             : (!string.IsNullOrWhiteSpace(downloader.LastTitle)
+                                                 ? downloader.LastTitle
+                                                 : _currentTitle), "не скачано");
                         statusId = 0;
                         Log("ОШИБКА: в плейлисте не удалось скачать ни одного трека.");
                         SetStatus("Плейлист SoundCloud пуст или недоступен.");
@@ -900,30 +995,64 @@ namespace musdownl
                 // Одиночный трек — своя строка статуса.
                 statusId = _statusList.Add("Скачивание...");
 
-                DownloadedVideo video = await downloader.DownloadAsync(url, _cts.Token, progress, output);
+                try
+                {
+                    DownloadedVideo video = await downloader.DownloadAsync(url, _cts.Token, progress, output);
 
-                _lastVideo = video;
-                success = true;
+                    _lastVideo = video;
+                    success = true;
 
-                _statusList.Success(statusId, video.Title);
-                statusId = 0;
+                    _statusList.Success(statusId, video.Title);
+                    statusId = 0;
 
-                Log("Скачано: " + video.FilePath);
-                SetStatus("Аудио получено: " + video.Title);
-                _progress.Value = 0;
+                    Log("Скачано: " + video.FilePath);
+                    SetStatus("Аудио получено: " + video.Title);
+                    _progress.Value = 0;
+                }
+                catch (Exception) when (statusId != 0)
+                {
+                    // Название трека знает загрузчик; прогресс SoundCloud его не даёт.
+                    string known = !string.IsNullOrWhiteSpace(downloader.LastTitle)
+                        ? downloader.LastTitle
+                        : _currentTitle;
+
+                    if (string.IsNullOrWhiteSpace(known))
+                        known = ShortLabel(url);
+
+                    _statusList.Fail(statusId, known, "ошибка");
+                    statusId = 0;
+                    throw;
+                }
             }
             catch (OperationCanceledException)
             {
                 SetStatus("Отменено.");
                 if (statusId != 0)
-                    _statusList.Fail(statusId, null, "отменено");
+                {
+                    string known = downloader != null && !string.IsNullOrWhiteSpace(downloader.LastTitle)
+                        ? downloader.LastTitle
+                        : _currentTitle;
+
+                    _statusList.Fail(statusId, known, "отменено");
+                    statusId = 0;
+                }
             }
             catch (Exception ex)
             {
                 Log("ОШИБКА: " + ex.Message);
                 SetStatus("Ошибка скачивания.");
                 if (statusId != 0)
-                    _statusList.Fail(statusId, null, "ошибка");
+                {
+                    string known = downloader != null && !string.IsNullOrWhiteSpace(downloader.LastTitle)
+                        ? downloader.LastTitle
+                        : _currentTitle;
+
+                    if (string.IsNullOrWhiteSpace(known))
+                        known = ShortLabel(url);
+
+                    _statusList.Fail(statusId, known, "ошибка");
+                    statusId = 0;
+                }
             }
             finally
             {
@@ -976,6 +1105,11 @@ namespace musdownl
 
         private void OnProgressChanged(DownloadProgress p)
         {
+            // Data — название файла, который yt-dlp качает прямо сейчас.
+            // Запоминаем: если загрузка сорвётся, в статусе будет название, а не заглушка.
+            if (!string.IsNullOrWhiteSpace(p.Data))
+                _currentTitle = p.Data;
+
             int value = (int)Math.Round(Math.Max(0, Math.Min(1, p.Progress)) * 100);
             if (value >= _progress.Minimum && value <= _progress.Maximum)
                 _progress.Value = value;
@@ -1014,6 +1148,27 @@ namespace musdownl
                 AutoSize = true,
                 Margin = new Padding(0, 8, 0, 0)
             };
+        }
+
+        /// <summary>
+        /// Короткая подпись для списка статусов: ссылка без схемы и лишнего хвоста.
+        /// Нужна, когда название трека получить не удалось.
+        /// </summary>
+        private static string ShortLabel(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+                return null;
+
+            string text = url.Trim();
+
+            int scheme = text.IndexOf("://", StringComparison.Ordinal);
+            if (scheme >= 0)
+                text = text.Substring(scheme + 3);
+
+            if (text.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
+                text = text.Substring(4);
+
+            return text.Length > 0 ? text : null;
         }
 
         /// <summary>Выбран ли аудиорежим.</summary>
