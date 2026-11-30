@@ -266,7 +266,7 @@ namespace musdownl
             string playlistCover = playlist.ArtworkUrl != null ? playlist.ArtworkUrl.ToString() : null;
 
             Report(output, "Плейлист: " + title);
-            Report(output, "Папка: " + folder);
+            Report(output, "Папка: " + StorePath.ToStored(folder));
 
             var tracks = new List<DownloadedVideo>();
             int total = 0;

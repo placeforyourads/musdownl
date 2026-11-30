@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,6 +20,7 @@ namespace musdownl
         [STAThread]
         private static void Main(string[] args)
         {
+            Trace("Main start");
             // yt-dlp и YouTube требуют современный TLS
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
 
@@ -29,21 +32,110 @@ namespace musdownl
             Environment.SetEnvironmentVariable("PYTHONIOENCODING", "utf-8");
             Environment.SetEnvironmentVariable("PYTHONUTF8", "1");
 
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-
-            // Инициализация путей и показ реальной причины, если что-то не так.
-            AppPaths.Initialize();
-
             try
             {
-                Application.Run(new MainForm());
+                // Инициализация путей и показ реальной причины, если что-то не так.
+                AppPaths.Initialize();
+                Trace("paths: " + AppPaths.Root);
+
+                // Библиотеки встроены в exe в Resources\Binaries.zip и распаковываются
+                // в папку lib при первом запуске. Делаем это ДО любого обращения к типам
+                // YoutubeDLSharp/SoundCloudExplode: иначе CLR начнёт искать эти сборки
+                // раньше, чем появится загрузчик, и приложение упадёт с FileNotFoundException.
+                bool libsOk = EmbeddedBinaries.EnsureLibraries(AppPaths.LibDir);
+                Trace("libs: " + libsOk);
+
+                // Запуск интерфейса вынесен в отдельный метод: в самом Main не должно быть
+                // ни одного типа из внешних библиотек, иначе они понадобятся ещё до распаковки.
+                RunUi();
+                Trace("ui finished");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    "Не удалось запустить приложение.\n\n" + ex,
-                    "Ошибка запуска", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Trace("fatal: " + ex);
+                ReportStartupFailure(ex);
+            }
+        }
+
+        /// <summary>
+        /// Диагностическая трассировка запуска. Пишется рядом с exe только если
+        /// задана переменная окружения MUSDOWNL_TRACE=1 — в обычной работе
+        /// никаких служебных файлов не появляется.
+        /// </summary>
+        internal static void Trace(string message)
+        {
+            if (Environment.GetEnvironmentVariable("MUSDOWNL_TRACE") != "1")
+                return;
+
+            try
+            {
+                string path = Path.Combine(
+                    AppDomain.CurrentDomain.BaseDirectory, "startup-trace.log");
+                File.AppendAllText(path, DateTime.Now.ToString("HH:mm:ss.fff") + "  " + message + Environment.NewLine);
+            }
+            catch
+            {
+            }
+        }
+
+        /// <summary>
+        /// Запускает интерфейс. Отдельный метод с запретом встраивания: его тело —
+        /// первое место, где нужны YoutubeDLSharp и остальные библиотеки, а к этому
+        /// моменту они уже распакованы и загрузчик подключён.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void RunUi()
+        {
+            Trace("RunUi enter");
+
+            // Любая необработанная ошибка должна попасть в файл, иначе WinForms
+            // просто закрывает процесс без единого сообщения.
+            AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+                WriteStartupError(e.ExceptionObject as Exception);
+            Application.ThreadException += (s, e) =>
+                WriteStartupError(e.Exception);
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            var form = new MainForm();
+            Application.Run(form);
+        }
+
+        /// <summary>
+        /// Показывает и записывает причину падения при запуске. Отдельный метод без
+        /// внешних зависимостей, чтобы его можно было вызвать даже при битой распаковке.
+        /// </summary>
+        private static void ReportStartupFailure(Exception ex)
+        {
+            WriteStartupError(ex);
+
+            try
+            {
+                MessageBox.Show("Не удалось запустить приложение.\n\n" + ex,
+                                "Ошибка запуска",
+                                MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            catch
+            {
+                // Даже MessageBox может быть недоступен — тогда просто выходим.
+            }
+        }
+
+        /// <summary>Пишет сведения об ошибке рядом с exe — без окна и без QUIET-режима.</summary>
+        private static void WriteStartupError(Exception ex)
+        {
+            if (ex == null)
+                return;
+
+            try
+            {
+                string root = AppPaths.Root ?? AppDomain.CurrentDomain.BaseDirectory;
+                string logPath = Path.Combine(root, "startup-error.log");
+                File.AppendAllText(logPath, DateTime.Now + Environment.NewLine + ex + Environment.NewLine + Environment.NewLine);
+            }
+            catch
+            {
+                // Лог — не повод падать ещё раз.
             }
         }
     }
@@ -58,6 +150,9 @@ namespace musdownl
         public static string FilesDir { get; private set; }
         public static string BinDir { get; private set; }
         public static string TempDir { get; private set; }
+
+        /// <summary>Сюда распаковываются управляемые библиотеки (DLL) из exe.</summary>
+        public static string LibDir { get; private set; }
         public static string InitWarning { get; private set; }
 
         public static void Initialize()
@@ -100,8 +195,9 @@ namespace musdownl
             FilesDir = Path.Combine(Root, "files");
             BinDir = Path.Combine(Root, "bin");
             TempDir = Path.Combine(Root, "temp");
+            LibDir = Path.Combine(Root, "lib");
 
-            foreach (string dir in new[] { FilesDir, BinDir, TempDir })
+            foreach (string dir in new[] { FilesDir, BinDir, TempDir, LibDir })
             {
                 try
                 {
@@ -163,7 +259,25 @@ namespace musdownl
     /// </summary>
     public sealed class DownloadedVideo
     {
-        public string FilePath { get; private set; }
+        // Храним путь в переносимом виде (относительно корня программы),
+        // а абсолютный выдаём только тем, кто реально работает с файлом.
+        private string _storedFilePath;
+
+        /// <summary>Абсолютный путь к файлу (для файловых операций).</summary>
+        public string FilePath
+        {
+            get { return StorePath.ToAbsolute(_storedFilePath); }
+            private set { _storedFilePath = StorePath.ToStored(value); }
+        }
+
+        /// <summary>
+        /// Путь в переносимом виде — относительно корня программы (например,
+        /// <c>files/Название.mp3</c>). Именно его пишем в лог и сохраняем наружу.
+        /// </summary>
+        public string RelativePath
+        {
+            get { return _storedFilePath; }
+        }
 
         public VideoData Metadata { get; private set; }
 
@@ -395,6 +509,11 @@ namespace musdownl
             _ytdl.OverwriteFiles = true;
             _ytdl.IgnoreDownloadErrors = false;
 
+            // Логируем жизненный цикл формы: без этого «мгновенный выход» не отличить
+            // от ошибки инициализации.
+            Shown += (s, e) => Program.Trace("form shown");
+            FormClosed += (s, e) => Program.Trace("form closed: " + e.CloseReason);
+
             // yt-dlp по умолчанию кэширует во временную папку ОС — уводим кэш к себе.
             _cacheOptions = new OptionSet
             {
@@ -613,7 +732,43 @@ namespace musdownl
 
         private async void MainForm_Load(object sender, EventArgs e)
         {
+            Program.Trace("Load enter");
             await EnsureBinariesAsync();
+            await CheckServicesAsync();
+            Program.Trace("Load done");
+        }
+
+        /// <summary>
+        /// Проверяет доступность сервисов при запуске. Если что-то недоступно,
+        /// показывает предупреждение: «ОК» закрывает программу, «Продолжить» —
+        /// только окно. Сеть может тормозить, поэтому проверка идёт в фоне.
+        /// </summary>
+        private async Task CheckServicesAsync()
+        {
+            try
+            {
+                List<ServiceStatus> statuses =
+                    await Task.Run(() => ServiceAvailability.CheckAllAsync(Log));
+
+                List<ServiceStatus> unavailable = statuses
+                    .Where(s => !s.Available)
+                    .ToList();
+
+                if (unavailable.Count == 0)
+                    return;
+
+                using (var dialog = new ServiceUnavailableForm(unavailable))
+                {
+                    // «ОК» — выйти из программы, «Продолжить» — просто закрыть окно.
+                    if (dialog.ShowDialog(this) == DialogResult.OK)
+                        Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                // Проверка доступности не должна мешать работе программы.
+                Log("Проверка доступности сервисов не удалась: " + ex.Message);
+            }
         }
 
         /// <summary>
@@ -630,7 +785,7 @@ namespace musdownl
                 SetBusy(true, "Подготовка yt-dlp и ffmpeg...");
 
                 // Распаковка тяжёлая (десятки мегабайт) — уводим с UI-потока.
-                bool ok = await Task.Run(() => EmbeddedBinaries.Ensure(BinDir, Log));
+                bool ok = await Task.Run(() => EmbeddedBinaries.EnsureBinaries(BinDir, Log));
 
                 ytdlp = ResolveTool(Utils.YtDlpBinaryName);
                 ffmpeg = ResolveTool(Utils.FfmpegBinaryName);
@@ -652,8 +807,8 @@ namespace musdownl
                 _ytdl.YoutubeDLPath = ytdlp;
                 _ytdl.FFmpegPath = ffmpeg;
 
-                Log("yt-dlp: " + (ytdlp ?? "НЕ НАЙДЕН"));
-                Log("ffmpeg: " + (ffmpeg ?? "НЕ НАЙДЕН"));
+                Log("yt-dlp: " + StorePath.ToStored(ytdlp ?? "НЕ НАЙДЕН"));
+                Log("ffmpeg: " + StorePath.ToStored(ffmpeg ?? "НЕ НАЙДЕН"));
 
                 SetStatus(ytdlp != null && ffmpeg != null
                     ? "Готово. Вставьте ссылку и нажмите «Скачать видео»."
@@ -819,7 +974,8 @@ namespace musdownl
                     statusId = 0;
 
                     Log(string.Format("Готово: {0} из {1} треков в {2}",
-                        playlist.Tracks.Count, playlist.TotalEntries, playlist.FolderPath));
+                        playlist.Tracks.Count, playlist.TotalEntries,
+                        StorePath.ToStored(playlist.FolderPath)));
                     SetStatus(string.Format("Плейлист «{0}»: {1} треков", playlist.Title, playlist.Tracks.Count));
                     _progress.Value = 0;
                     return success;
@@ -841,7 +997,7 @@ namespace musdownl
                     _statusList.Success(statusId, video.Title);
                     statusId = 0;
 
-                    Log("Скачано: " + video.FilePath);
+                    Log("Скачано: " + video.RelativePath);
                     SetStatus("Видео получено: " + video.Title);
                     _progress.Value = 0;
                 }
@@ -985,7 +1141,8 @@ namespace musdownl
                     statusId = 0;
 
                     Log(string.Format("Готово: {0} из {1} треков в {2}",
-                        playlist.Tracks.Count, playlist.TotalEntries, playlist.FolderPath));
+                        playlist.Tracks.Count, playlist.TotalEntries,
+                        StorePath.ToStored(playlist.FolderPath)));
                     SetStatus(string.Format("Плейлист «{0}»: {1} треков",
                         playlist.Title, playlist.Tracks.Count));
                     _progress.Value = 0;
@@ -1005,7 +1162,7 @@ namespace musdownl
                     _statusList.Success(statusId, video.Title);
                     statusId = 0;
 
-                    Log("Скачано: " + video.FilePath);
+                    Log("Скачано: " + video.RelativePath);
                     SetStatus("Аудио получено: " + video.Title);
                     _progress.Value = 0;
                 }

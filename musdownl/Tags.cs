@@ -114,14 +114,15 @@ namespace musdownl
 
             data.Title = FirstNonEmpty(metadata.Track, metadata.Title, fallbackTitle);
 
-            // Автор: у YouTube это канал/загрузивший.
-            data.Artist = FirstNonEmpty(metadata.Artist, metadata.Uploader,
-                                        metadata.Channel, metadata.Creator);
+            // Автор: у YouTube это канал/загрузивший. У каналов-«тем» YouTube
+            // приписывает к имени « - Topic» — это служебный хвост, а не артист.
+            data.Artist = StripTopicSuffix(FirstNonEmpty(metadata.Artist, metadata.Uploader,
+                                                         metadata.Channel, metadata.Creator));
 
-            data.AlbumArtist = FirstNonEmpty(metadata.AlbumArtist, metadata.Channel);
+            data.AlbumArtist = StripTopicSuffix(FirstNonEmpty(metadata.AlbumArtist, metadata.Channel));
             data.Album = metadata.Album;
             data.Composer = metadata.Composer;
-            data.Grouping = FirstNonEmpty(metadata.Channel, metadata.Uploader);
+            data.Grouping = StripTopicSuffix(FirstNonEmpty(metadata.Channel, metadata.Uploader));
             data.Copyright = metadata.License;
 
             if (!string.IsNullOrWhiteSpace(metadata.Genre))
@@ -189,10 +190,10 @@ namespace musdownl
                 ? FirstNonEmpty(track.User.Username, track.User.FullName)
                 : null;
 
-            data.Artist = FirstNonEmpty(publisherArtist, userName);
-            data.AlbumArtist = FirstNonEmpty(publisherArtist, userName);
+            data.Artist = StripTopicSuffix(FirstNonEmpty(publisherArtist, userName));
+            data.AlbumArtist = StripTopicSuffix(FirstNonEmpty(publisherArtist, userName));
             data.Album = FirstNonEmpty(track.PlaylistName);
-            data.Grouping = userName;
+            data.Grouping = StripTopicSuffix(userName);
             data.Copyright = track.License;
 
             // tag_list — жанры/теги через пробел в кавычках или через запятую.
@@ -394,11 +395,17 @@ namespace musdownl
                         ? data.Title
                         : Path.GetFileNameWithoutExtension(audioPath);
 
-                    if (!string.IsNullOrWhiteSpace(data.Artist))
-                        tag.Performers = new[] { data.Artist };
+                    // Чистим ещё раз на входе: данные могли прийти из JSON или от
+                    // вызывающего кода, минуя FromMetadata/FromSoundCloudMetadata.
+                    string artist = StripTopicSuffix(data.Artist);
+                    string albumArtist = StripTopicSuffix(data.AlbumArtist);
+                    string grouping = StripTopicSuffix(data.Grouping);
 
-                    if (!string.IsNullOrWhiteSpace(data.AlbumArtist))
-                        tag.AlbumArtists = new[] { data.AlbumArtist };
+                    if (!string.IsNullOrWhiteSpace(artist))
+                        tag.Performers = new[] { artist };
+
+                    if (!string.IsNullOrWhiteSpace(albumArtist))
+                        tag.AlbumArtists = new[] { albumArtist };
 
                     if (!string.IsNullOrWhiteSpace(data.Album))
                         tag.Album = data.Album;
@@ -409,8 +416,8 @@ namespace musdownl
                     if (!string.IsNullOrWhiteSpace(data.Copyright))
                         tag.Copyright = data.Copyright;
 
-                    if (!string.IsNullOrWhiteSpace(data.Grouping))
-                        tag.Grouping = data.Grouping;
+                    if (!string.IsNullOrWhiteSpace(grouping))
+                        tag.Grouping = grouping;
 
                     if (data.Track.HasValue && data.Track.Value > 0)
                         tag.Track = data.Track.Value;
@@ -659,6 +666,41 @@ namespace musdownl
                     return value.Trim();
             }
             return null;
+        }
+
+        /// <summary>
+        /// Суффикс, который YouTube автоматически приписывает каналам-«темам»:
+        /// «Исполнитель - Topic». Это служебная пометка самого YouTube, а не часть
+        /// имени артиста, поэтому в теги она попадать не должна.
+        /// </summary>
+        private const string TopicSuffix = "- Topic";
+
+        /// <summary>
+        /// Убирает хвост «- Topic» из имени исполнителя, если он есть.
+        /// Именно поэтому функция приватная: это внутренняя деталь сборки тегов,
+        /// а не отдельная операция, которую нужно вызывать снаружи.
+        ///
+        /// Примеры: «Кино - Topic» → «Кино», «Skrillex - Topic» → «Skrillex».
+        /// Строка, где «- Topic» не является хвостом, не трогается.
+        /// </summary>
+        private static string StripTopicSuffix(string artist)
+        {
+            if (string.IsNullOrWhiteSpace(artist))
+                return artist;
+
+            string value = artist.Trim();
+            if (!value.EndsWith(TopicSuffix, StringComparison.OrdinalIgnoreCase))
+                return value;
+
+            string cleaned = value
+                .Substring(0, value.Length - TopicSuffix.Length)
+                .Trim()
+                // Иногда перед суффиксом остаётся разделитель: «Кино — - Topic».
+                .TrimEnd('-', '–', '—', ':', '|')
+                .Trim();
+
+            // Если от имени ничего не осталось, исходное значение полезнее пустоты.
+            return cleaned.Length > 0 ? cleaned : value;
         }
 
         private static uint ParseYear(string value)

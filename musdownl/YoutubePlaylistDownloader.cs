@@ -223,7 +223,7 @@ namespace musdownl
             string folder = CreatePlaylistFolder(title);
             Report(output, "Плейлист: " + title);
             Report(output, "Треков: " + total);
-            Report(output, "Папка: " + folder);
+            Report(output, "Папка: " + StorePath.ToStored(folder));
             Report(output, PlaylistLimits.Describe());
 
             // Сразу показываем все треки как «в процессе»: yt-dlp качает их пачкой,
