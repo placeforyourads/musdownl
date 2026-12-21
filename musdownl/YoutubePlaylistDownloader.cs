@@ -239,166 +239,79 @@ namespace musdownl
 
             // Плейлист скачивается в свою папку; одиночные файлы остаются во временной.
             string previousFolder = _ytdl.OutputFolder;
-            string[] files;
+            var tracks = new List<DownloadedVideo>();
+            var limitWarningShown = false;
 
             try
             {
                 _ytdl.OutputFolder = folder;
 
-                var playlistOptions = new OptionSet
+                // Качаем по одному треку в порядке плейлиста. Раньше весь список
+                // уходил в один запуск yt-dlp, и порядок приходилось восстанавливать
+                // по именам файлов — из-за этого первым мог оказаться не первый трек.
+                for (int i = 0; i < entries.Length; i++)
                 {
-                    // -I 1:N — современная замена устаревшему --playlist-end.
-                    PlaylistItems = "1:" + total,
-                    IgnoreErrors = true,
-                    // Чистит только запрещённые в Windows символы, сохраняя кириллицу.
-                    WindowsFilenames = true
-                };
+                    ct.ThrowIfCancellationRequested();
 
-                if (_options != null && !string.IsNullOrWhiteSpace(_options.CacheDir))
-                    playlistOptions.CacheDir = _options.CacheDir;
+                    VideoData entry = entries[i];
+                    string trackTitle = entry != null && !string.IsNullOrWhiteSpace(entry.Title)
+                        ? entry.Title.Trim()
+                        : "Трек " + (i + 1);
 
-                if (!_audioMode)
-                    playlistOptions.MergeOutputFormat = DownloadMergeFormat.Mp4;
+                    int statusId = i < statusIds.Length ? statusIds[i] : 0;
 
-                RunResult<string[]> result;
+                    Report(output, string.Format("({0}/{1}) {2}", i + 1, entries.Length, trackTitle));
 
-                if (_audioMode)
-                {
-                    result = await _ytdl.RunAudioPlaylistDownload(
-                        url,
-                        format: _audioFormat,
-                        ct: ct,
-                        progress: progress,
-                        output: output,
-                        overrideOptions: playlistOptions);
-                }
-                else
-                {
-                    result = await _ytdl.RunVideoPlaylistDownload(
-                        url,
-                        format: FormatSelector,
-                        recodeFormat: VideoRecodeFormat.None,
-                        ct: ct,
-                        progress: progress,
-                        output: output,
-                        overrideOptions: playlistOptions);
-                }
-
-                // С IgnoreErrors yt-dlp возвращает ненулевой код, если хоть один трек
-                // не скачался (в альбомах/EP часто есть недоступные). Раньше здесь
-                // падал EnsureSuccess — и уже скачанные треки терялись вместе с ошибкой.
-                files = result != null ? (result.Data ?? new string[0]) : new string[0];
-
-                if (result == null || !result.Success)
-                {
-                    // Что реально легло на диск — важнее кода возврата.
-                    string[] onDisk = ListFiles(folder);
-
-                    if (onDisk.Length == 0)
+                    string file;
+                    try
                     {
-                        if (result == null)
-                            throw new InvalidOperationException("yt-dlp не вернул результат скачивания плейлиста.");
-
-                        Utils.EnsureSuccess(result);   // бросит с внятным текстом
-                        throw new InvalidOperationException("yt-dlp не скачал ни одного трека.");
+                        file = await DownloadEntryAsync(entry, url, i, progress, output, ct);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        Report(output, "Не скачано: " + trackTitle + " — " + ex.Message);
+                        if (_status != null)
+                            _status.Fail(statusId, trackTitle, "не скачано");
+                        continue;
                     }
 
-                    if (files.Length == 0)
+                    if (string.IsNullOrWhiteSpace(file) || !File.Exists(file))
                     {
-                        Report(output, "yt-dlp сообщил об ошибке, но файлы на диске есть — беру их.");
-                        files = onDisk;
+                        Report(output, "Не скачано: " + trackTitle);
+                        if (_status != null)
+                            _status.Fail(statusId, trackTitle, "не скачано");
+                        continue;
                     }
-                    else
+
+                    var track = new DownloadedVideo(file, entry);
+                    tracks.Add(track);
+
+                    if (_audioMode)
                     {
-                        Report(output, "Часть треков не скачалась (так бывает в альбомах/EP).");
+                        bool withCover = i < PlaylistLimits.MaxCoverDownloads;
+                        if (!withCover && !limitWarningShown)
+                        {
+                            Report(output, string.Format(
+                                "Обложки: вшиваю только первым {0} трекам.", PlaylistLimits.MaxCoverDownloads));
+                            limitWarningShown = true;
+                        }
+
+                        // Номер в тегах — реальная позиция в плейлисте.
+                        await ApplyTagsAsync(track, entry, i + 1, withCover, ct, output);
                     }
+
+                    // Трек уже на диске с тегами — сразу отмечаем успех.
+                    if (_status != null)
+                        _status.Success(statusId, track.Title);
                 }
             }
             finally
             {
                 _ytdl.OutputFolder = previousFolder;
-            }
-
-            var tracks = new List<DownloadedVideo>();
-            var limitWarningShown = false;
-            // Отмечаем, чьи статусы уже перекрашены: остальные по завершении — неудачи.
-            var reported = new bool[entries.Length];
-
-            // Пути из stdout могли прийти в неверной кодировке (Python на русской Windows).
-            // В этом случае файлы на диске правильные — берём список прямо из папки.
-            bool pathsBroken = false;
-            foreach (string reportedPath in files)
-            {
-                if (!string.IsNullOrWhiteSpace(reportedPath) && !File.Exists(reportedPath))
-                {
-                    pathsBroken = true;
-                    break;
-                }
-            }
-
-            if (pathsBroken)
-            {
-                string[] onDisk = ListFiles(folder);
-                if (onDisk.Length > 0)
-                {
-                    Report(output, "Пути из yt-dlp были искажены — беру файлы из папки.");
-                    files = onDisk;
-                }
-            }
-
-            for (int i = 0; i < files.Length; i++)
-            {
-                ct.ThrowIfCancellationRequested();
-
-                string file = files[i];
-                if (string.IsNullOrWhiteSpace(file) || !File.Exists(file))
-                    continue;
-
-                // Метаданные берём по названию файла, а не по индексу:
-                // при IgnoreErrors пропущенный трек сдвигает нумерацию.
-                VideoData entry = MatchEntry(entries, file, i);
-                var track = new DownloadedVideo(file, entry);
-                tracks.Add(track);
-
-                if (_audioMode)
-                {
-                    bool withCover = i < PlaylistLimits.MaxCoverDownloads;
-                    if (!withCover && !limitWarningShown)
-                    {
-                        Report(output, string.Format(
-                            "Обложки: вшиваю только первым {0} трекам.", PlaylistLimits.MaxCoverDownloads));
-                        limitWarningShown = true;
-                    }
-
-                    await ApplyTagsAsync(track, entry, i + 1, withCover, ct, output);
-                }
-
-                // Трек реально лежит на диске — он успешен.
-                int statusIndex = entry != null ? Array.IndexOf(entries, entry) : -1;
-                if (statusIndex < 0)
-                    statusIndex = i < entries.Length ? i : -1;
-
-                if (statusIndex >= 0 && statusIndex < statusIds.Length)
-                {
-                    reported[statusIndex] = true;
-                    if (_status != null)
-                        _status.Success(statusIds[statusIndex], track.Title);
-                }
-            }
-
-            // Всё, что yt-dlp не отдал (или отдал битым путём), считаем неудачным.
-            for (int i = 0; i < statusIds.Length; i++)
-            {
-                if (reported[i] || _status == null)
-                    continue;
-
-                // Передаём название трека явно: при недоступном видео в списке
-                // должна остаться его подпись, а не общая заглушка.
-                string trackTitle = entries[i] != null && !string.IsNullOrWhiteSpace(entries[i].Title)
-                    ? entries[i].Title
-                    : "Трек " + (i + 1);
-
-                _status.Fail(statusIds[i], trackTitle, "не скачано");
             }
 
             int failed = Math.Max(0, total - tracks.Count);
@@ -409,6 +322,135 @@ namespace musdownl
                 Report(output, "Внимание: плейлист обрезан по лимиту " + PlaylistLimits.MaxTracks + " треков.");
 
             return new DownloadedPlaylist(folder, title, tracks, total, failed);
+        }
+
+        /// <summary>
+        /// Скачивает один трек плейлиста и возвращает путь к готовому файлу.
+        /// Качаем по прямой ссылке на ролик: так yt-dlp не трогает остальной
+        /// плейлист, и файлы появляются ровно в порядке списка.
+        /// </summary>
+        private async Task<string> DownloadEntryAsync(
+            VideoData entry, string fallbackUrl, int index,
+            IProgress<DownloadProgress> progress,
+            IProgress<string> output,
+            CancellationToken ct)
+        {
+            string target;
+            if (entry != null)
+            {
+                target = !string.IsNullOrWhiteSpace(entry.Url)
+                    ? entry.Url
+                    : !string.IsNullOrWhiteSpace(entry.WebpageUrl)
+                        ? entry.WebpageUrl
+                        : BuildWatchUrl(entry.ID);
+            }
+            else
+            {
+                target = fallbackUrl;
+            }
+
+            if (string.IsNullOrWhiteSpace(target))
+                throw new InvalidOperationException("У трека нет ссылки для скачивания.");
+
+            var options = new OptionSet
+            {
+                // Ссылка на ролик внутри плейлиста не должна разворачивать список.
+                NoPlaylist = true,
+                WindowsFilenames = true
+            };
+
+            if (_options != null && !string.IsNullOrWhiteSpace(_options.CacheDir))
+                options.CacheDir = _options.CacheDir;
+
+            // Номер трека в имени файла — чтобы порядок в папке совпадал с плейлистом.
+            // Задаём через штатный шаблон YoutubeDL: так папка и имя не конфликтуют.
+            string previousTemplate = _ytdl.OutputFileTemplate;
+            _ytdl.OutputFileTemplate = string.Format(
+                "{0:000} - %(title)s.%(ext)s", index + 1);
+
+            RunResult<string> result;
+
+            try
+            {
+                if (_audioMode)
+                {
+                    result = await _ytdl.RunAudioDownload(
+                        target,
+                        format: _audioFormat,
+                        ct: ct,
+                        progress: progress,
+                        output: output,
+                        overrideOptions: options);
+                }
+                else
+                {
+                    options.MergeOutputFormat = DownloadMergeFormat.Mp4;
+
+                    result = await _ytdl.RunVideoDownload(
+                        target,
+                        format: FormatSelector,
+                        recodeFormat: VideoRecodeFormat.None,
+                        ct: ct,
+                        progress: progress,
+                        output: output,
+                        overrideOptions: options);
+                }
+            }
+            finally
+            {
+                _ytdl.OutputFileTemplate = previousTemplate;
+            }
+
+            // Тот же случай, что и раньше: при ошибке yt-dlp файл может быть на диске.
+            string reported = result != null && result.Data != null
+                ? result.Data.Trim().Trim('"')
+                : null;
+
+            if (!string.IsNullOrWhiteSpace(reported) && File.Exists(reported))
+                return reported;
+
+            // Путь мог исказиться кодировкой или прийти пустым — ищем по номеру.
+            string found = FindNumberedFile(_ytdl.OutputFolder, index + 1);
+            if (found != null)
+                return found;
+
+            if (result == null)
+                throw new InvalidOperationException("yt-dlp не вернул результат скачивания трека.");
+
+            Utils.EnsureSuccess(result);   // бросит с внятным текстом
+            throw new InvalidOperationException("yt-dlp не вернул путь к скачанному треку.");
+        }
+
+        /// <summary>Ищет в папке файл, начинающийся с номера трека (например, «007 - »).</summary>
+        private static string FindNumberedFile(string folder, int number)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+                    return null;
+
+                string prefix = number.ToString("000") + " - ";
+
+                foreach (string path in ListFiles(folder))
+                {
+                    if (Path.GetFileName(path).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                        return path;
+                }
+            }
+            catch
+            {
+                // Не смогли — вернём null, вызывающий код бросит понятную ошибку.
+            }
+
+            return null;
+        }
+
+        /// <summary>Ссылка на ролик по его id (если yt-dlp не дал Url).</summary>
+        private static string BuildWatchUrl(string id)
+        {
+            return string.IsNullOrWhiteSpace(id)
+                ? null
+                : "https://www.youtube.com/watch?v=" + id.Trim();
         }
 
         /// <summary>
@@ -535,34 +577,6 @@ namespace musdownl
             {
                 return new string[0];
             }
-        }
-
-        /// <summary>
-        /// Ищет метаданные трека по имени скачанного файла.
-        /// Сначала точное совпадение заголовка, потом позиция, потом ничего.
-        /// </summary>
-        private static VideoData MatchEntry(VideoData[] entries, string file, int index)
-        {
-            if (entries == null || entries.Length == 0)
-                return null;
-
-            string baseName = Path.GetFileNameWithoutExtension(file);
-
-            foreach (VideoData candidate in entries)
-            {
-                if (candidate == null || string.IsNullOrWhiteSpace(candidate.Title))
-                    continue;
-
-                if (string.Equals(candidate.Title.Trim(), baseName, StringComparison.OrdinalIgnoreCase))
-                    return candidate;
-
-                // yt-dlp чистит имя (--windows-filenames), поэтому сравниваем и по префиксу.
-                if (baseName.StartsWith(DownloadedVideo.SanitizeFileName(candidate.Title),
-                        StringComparison.OrdinalIgnoreCase))
-                    return candidate;
-            }
-
-            return index >= 0 && index < entries.Length ? entries[index] : null;
         }
 
         /// <summary>Создаёт папку плейлиста, не затирая уже существующую.</summary>
